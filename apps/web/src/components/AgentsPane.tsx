@@ -42,7 +42,7 @@ export function AgentsPane() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="space-y-2 px-3 pt-3">
+      <div className="space-y-2 px-4 pt-3">
         <label className="flex h-9 items-center gap-2 rounded-xl border border-line bg-base px-3 text-dim focus-within:border-accent/60">
           <Search size={15} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search agents, tasks, owners" className="min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-faint" />
@@ -50,9 +50,9 @@ export function AgentsPane() {
         {owners.length > 1 && <PeoplePicker label="Whose agents" allLabel="Everyone's agents" items={ownerItems} selected={ownerFilter} onChange={setOwnerFilter} />}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
         {/* until your own agents are here: how to bring them */}
-        {!agents.some((a) => myOwner && a.ownerId === myOwner.id) && <BringAgents name={myName} defaultOpen={agents.length === 0} className="mt-3" />}
+        {!agents.some((a) => myOwner && a.ownerId === myOwner.id) && <BringAgents name={myName} defaultOpen={agents.length === 0} className="mt-1" />}
         {groups.map((g) => (
           <div key={g.title}>
             <SectionTitle right={<span className="text-[11px] text-faint tabular-nums">{g.items.length}</span>}>{g.title}</SectionTitle>

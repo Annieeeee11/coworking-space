@@ -2,6 +2,7 @@
 
 import { Megaphone, X } from "lucide-react";
 import { useOffice } from "@/lib/store";
+import { Button } from "./ui";
 
 // Banners across the top for everyone: an admin's announcement (for 20s), and
 // who is spotlighted right now.
@@ -45,9 +46,9 @@ function SpotlightBar({ names, meLit }: { names: string[]; meLit: boolean }) {
         )}
       </span>
       {meLit && (
-        <button onClick={() => game?.endSpotlight()} className="shrink-0 rounded-full bg-hover px-2.5 py-1 text-[12px] font-semibold hover:bg-line">
+        <Button variant="soft" className="h-7 shrink-0 rounded-full px-3 text-[12px]" onClick={() => game?.endSpotlight()}>
           End
-        </button>
+        </Button>
       )}
     </div>
   );

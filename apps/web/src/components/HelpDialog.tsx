@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import clsx from "clsx";
-import { Search, X } from "lucide-react";
+import { Search } from "lucide-react";
 import { useOffice } from "@/lib/store";
+import { CloseButton } from "./ui";
 
 type OS = "mac" | "win";
 // "mod" is ⌘ on a Mac and Ctrl elsewhere; "…" is drawn as a gap, not a key
@@ -146,9 +147,7 @@ function Help() {
                   className="h-full w-full rounded-xl border border-line bg-base pr-3 pl-9 text-[13.5px] outline-none placeholder:text-faint focus:border-accent/60"
                 />
               </label>
-              <button type="button" onClick={close} aria-label="Close" className="grid size-9 shrink-0 place-items-center rounded-xl text-dim transition hover:bg-hover hover:text-fg">
-                <X size={18} />
-              </button>
+              <CloseButton onClick={close} />
             </div>
           </div>
 

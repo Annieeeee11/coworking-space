@@ -5,8 +5,9 @@ import { useEffect, useMemo, useRef } from "react";
 import { LocateFixed, MapPin, Minus, PanelLeft, Plus, WifiOff } from "lucide-react";
 import { togglePane, totalUnread, useOffice } from "@/lib/store";
 import { AvatarStack, Badge, type StackPerson } from "./ui";
+import { FELT, FeltLayer } from "./felt";
 
-const float = "pointer-events-auto rounded-xl border border-line bg-panel/95 shadow-float backdrop-blur";
+const float = clsx(FELT, "pointer-events-auto relative rounded-xl");
 
 // Things that float over the map: where you are, who's here, zoom and the minimap.
 export function MapHud() {
@@ -42,7 +43,8 @@ export function MapHud() {
     <>
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 p-3">
         {!sideOpen && (
-          <div className={clsx(float, "relative min-[640px]:hidden")}>
+          <div className={clsx(float, "min-[640px]:hidden")}>
+            <FeltLayer />
             <button className="grid size-10 place-items-center text-dim" aria-label="Open panel" onClick={() => useOffice.setState({ sideOpen: true })}>
               <PanelLeft size={18} />
             </button>
@@ -51,6 +53,7 @@ export function MapHud() {
         )}
         {me && place && (
           <div className={clsx(float, "flex h-10 items-center gap-2 px-3 text-[13px] font-semibold")}>
+            <FeltLayer />
             <MapPin size={15} className="text-accent" />
             {place}
           </div>
@@ -59,8 +62,9 @@ export function MapHud() {
           type="button"
           onClick={() => togglePane("people")}
           title="People and rooms (P)"
-          className={clsx(float, "flex h-10 items-center gap-1.5 px-3 text-[12.5px] text-dim transition hover:bg-hover max-[519px]:hidden", nPeople > 0 && "pl-1.5")}
+          className={clsx(float, "flex h-10 items-center gap-1.5 px-3 text-[12.5px] text-dim transition hover:text-fg max-[519px]:hidden", nPeople > 0 && "pl-1.5")}
         >
+          <FeltLayer />
           <AvatarStack people={faces} size={26} max={4} ring="ring-panel" className="mr-1" />
           <span className="font-semibold text-fg tabular-nums">{nPeople}</span> {nPeople === 1 ? "person" : "people"}
           <span className="text-faint">·</span>
@@ -73,13 +77,16 @@ export function MapHud() {
         )}
       </div>
 
-      <div className="pointer-events-none absolute right-3 bottom-3 z-10 flex flex-col items-end gap-2 max-[639px]:bottom-24">
+      {/* the media dock sits bottom centre; on a map too narrow for both side by side, this column rises above it */}
+      <div className="pointer-events-none absolute right-3 bottom-3 z-10 flex flex-col items-end gap-2 @max-[1180px]:bottom-[92px]">
         {minimap && (
-          <div className={clsx(float, "overflow-hidden p-1 max-[519px]:hidden")}>
+          <div className={clsx(float, "p-1.5 max-[519px]:hidden")}>
+            <FeltLayer />
             <canvas ref={mini} className="block w-[200px] cursor-pointer rounded-lg" title="Click to walk there" />
           </div>
         )}
         <div className={clsx(float, "flex items-center p-1")}>
+          <FeltLayer />
           <HudButton label="Zoom out (−)" onClick={() => game?.zoomOut()}><Minus size={16} /></HudButton>
           <span className="w-10 text-center text-[12px] font-semibold text-dim tabular-nums">{Math.round(zoom * 50)}%</span>
           <HudButton label="Zoom in (+)" onClick={() => game?.zoomIn()}><Plus size={16} /></HudButton>

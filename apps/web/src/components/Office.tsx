@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import clsx from "clsx";
-import { closeMeeting, loadNotify, openChat, openMeeting, setTheme, togglePane, useOffice } from "@/lib/store";
+import { closeMeeting, loadNotify, loadPaneArt, openChat, openMeeting, setTheme, togglePane, useOffice } from "@/lib/store";
 import { startRTC, stopRTC } from "@/lib/rtc";
 import { Stage } from "./Stage";
 import { Rail } from "./Rail";
@@ -39,6 +39,7 @@ export function Office() {
     const saved = localStorage.getItem("cw.theme");
     setTheme(saved === "dark" || saved === "system" ? saved : "light");
     loadNotify();
+    loadPaneArt();
     // the panel starts closed on phones so the map is visible
     if (window.innerWidth < 900) useOffice.setState({ sideOpen: false });
     const onKey = (e: KeyboardEvent) => {
@@ -103,7 +104,7 @@ export function Office() {
     <div className="flex h-dvh w-full overflow-hidden bg-base">
       <Rail />
       <Sidebar />
-      <main className={clsx("relative min-w-0 flex-1 overflow-hidden", sideOpen && "max-[899px]:pointer-events-none")}>
+      <main className={clsx("@container relative min-w-0 flex-1 overflow-hidden", sideOpen && "max-[899px]:pointer-events-none")}>
         <Stage />
         <MapHud />
         <VideoTiles />

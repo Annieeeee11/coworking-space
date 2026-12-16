@@ -21,6 +21,8 @@
   --animate-pop: pop 0.18s ease-out;
   --animate-flash: flash 1.6s ease-out;
   --animate-talk: talk 1.2s ease-in-out infinite;
+  /* shadcn-style names the plush components read */
+  --color-ring: var(--color-accent);
 
   @keyframes pop {
     from { opacity: 0; transform: translateY(6px) scale(0.98); }
@@ -34,6 +36,16 @@
     0%, 40% { background-color: color-mix(in srgb, var(--color-accent) 28%, transparent); }
     100% { background-color: transparent; }
   }
+}
+
+/* shadcn-style surface names, for library components (the plush switch): they follow the theme */
+:root {
+  --card: var(--color-panel);
+  --card-foreground: var(--color-fg);
+  --background: var(--color-panel);
+  --foreground: var(--color-fg);
+  --muted: var(--color-raised);
+  --muted-foreground: var(--color-dim);
 }
 
 /* light is the default; dark comes from settings (data-theme on <html>) */
@@ -66,6 +78,10 @@
 .shadow-float { box-shadow: var(--shadow-float); }
 html, body { background: var(--color-base); color: var(--color-fg); }
 body { font-family: var(--font-sans); overscroll-behavior: none; }
+/* an app, not a page: labels and buttons don't select. What you type, chat
+   messages, and links or commands you'd copy still do. */
+body { -webkit-user-select: none; user-select: none; }
+input, textarea, [contenteditable], code, pre, .selectable { -webkit-user-select: text; user-select: text; }
 .pixel { image-rendering: pixelated; image-rendering: crisp-edges; }
 ::selection { background: color-mix(in srgb, var(--color-accent) 40%, transparent); }
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--color-fg) 15%, transparent) transparent; }

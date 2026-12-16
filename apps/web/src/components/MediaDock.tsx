@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronUp, Hand, LogOut, Mic, MicOff, MonitorUp, Smile, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { STATUS, useOffice } from "@/lib/store";
 import { devices, listDevices, pickDevice, setCam, setMic, setScreen } from "@/lib/rtc";
-import { Avatar } from "./ui";
+import { Avatar, Button } from "./ui";
+import { FELT, FeltLayer } from "./felt";
 import { StatusMenu } from "./StatusMenu";
 
 const EMOTES = [
@@ -34,7 +35,8 @@ export function MediaDock() {
 
   return (
     <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2">
-      <div className="relative flex items-center gap-1 rounded-2xl border border-line bg-panel/95 p-1.5 shadow-float backdrop-blur">
+      <div className={clsx(FELT, "relative flex items-center gap-1 rounded-2xl p-1.5")}>
+        <FeltLayer />
         {me ? (
           <button onClick={() => toggle("status")} className="flex items-center gap-2.5 rounded-xl py-1 pr-3 pl-1 transition hover:bg-hover" title="Your status, name and look">
             <Avatar src={me.avatar} size={32} status={me.status} />
@@ -44,9 +46,9 @@ export function MediaDock() {
             </span>
           </button>
         ) : (
-          <button onClick={() => useOffice.setState({ joinOpen: true })} className="h-10 rounded-xl bg-accent px-4 text-[13px] font-semibold text-white hover:bg-accent-strong">
+          <Button className="h-10" onClick={() => useOffice.setState({ joinOpen: true })}>
             Join the office
-          </button>
+          </Button>
         )}
         {menu === "status" && <StatusMenu onClose={() => setMenu(null)} className="bottom-16 left-0" />}
 
@@ -184,7 +186,8 @@ function Popover({ onClose, className, children }: { onClose: () => void; classN
     return () => { window.removeEventListener("mousedown", down); window.removeEventListener("keydown", key); };
   }, [onClose]);
   return (
-    <div ref={ref} className={clsx("absolute bottom-16 left-1/2 z-30 -translate-x-1/2 animate-pop rounded-2xl border border-line bg-panel shadow-float", className)}>
+    <div ref={ref} className={clsx(FELT, "absolute bottom-16 left-1/2 z-30 -translate-x-1/2 animate-pop rounded-2xl", className)}>
+      <FeltLayer />
       {children}
     </div>
   );

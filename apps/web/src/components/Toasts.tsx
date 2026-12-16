@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleCheck, CircleX, Info, X } from "lucide-react";
 import clsx from "clsx";
 import { dismissToast, pauseToasts, useOffice, type Toast } from "@/lib/store";
-import { Avatar } from "./ui";
+import { Avatar, Button } from "./ui";
 
 const GAP = 8; // between toasts when they're spread out
 const PEEK = 8; // how much of each one behind shows above the front one
@@ -111,16 +111,17 @@ function ToastCard({ t, depth, onSize }: { t: Toast; depth: number; onSize: (id:
           {t.body && <div className="line-clamp-2 text-[12.5px] leading-snug text-dim">{t.body}</div>}
         </div>
         {t.action && (
-          <button
+          <Button
             type="button"
             onClick={() => {
               t.action!.run();
               dismissToast(t.id);
             }}
-            className="h-8 shrink-0 rounded-full bg-hover px-3.5 text-[12.5px] font-semibold whitespace-nowrap text-fg transition hover:bg-line"
+            variant="soft"
+            className="h-8 shrink-0 rounded-full px-3.5 text-[12.5px]"
           >
             {t.action.label}
-          </button>
+          </Button>
         )}
         <button type="button" onClick={() => dismissToast(t.id)} aria-label="Dismiss" className="grid size-8 shrink-0 place-items-center rounded-full text-faint transition hover:bg-hover hover:text-fg">
           <X size={16} />

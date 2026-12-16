@@ -2,15 +2,19 @@
 
 import clsx from "clsx";
 import { useEffect, useState, type ReactNode } from "react";
-import { Ban, Bell, Check, Copy, DoorOpen, Mic, Megaphone, Monitor, Moon, PencilRuler, RefreshCw, Settings2, ShieldCheck, Sun, Unlock, X } from "lucide-react";
-import { openEditor, setTheme, signInURL, signOut, unblockPerson, useOffice, type ThemePref } from "@/lib/store";
+import { Ban, Bell, Check, Copy, DoorOpen, Mic, Megaphone, Monitor, Moon, PencilLine, PencilRuler, RefreshCw, Settings2, Shirt, ShieldCheck, Sun, Unlock, X } from "lucide-react";
+import { openEditor, setPaneArt, setTheme, signInURL, signOut, unblockPerson, useOffice, type PaneArt, type ThemePref } from "@/lib/store";
 import { devices, listDevices, pickDevice } from "@/lib/rtc";
 import { notifySupported, setNotify } from "@/lib/notify";
 import { Avatar, GithubMark } from "./ui";
 import { Select } from "./Select";
-import { PlushSwitch } from "./PlushSwitch";
+import { PlushSwitch } from "./plush/plush-switch";
+import { PlushButton } from "./plush/plush-button";
+import { PlushSegmented, PlushSegmentedItem } from "./plush/plush-segmented";
+import { PALETTES, type Palette } from "./Crayon";
+import { LookPicker } from "./LookPicker";
 
-type Page = "general" | "media" | "notifications" | "blocked" | "admin" | "access";
+type Page = "general" | "look" | "media" | "notifications" | "blocked" | "admin" | "access";
 
 export function SettingsDialog() {
   const open = useOffice((s) => s.settingsOpen);
@@ -29,11 +33,12 @@ export function SettingsDialog() {
 function Settings() {
   const admin = useOffice((s) => s.admin);
   const access = useOffice((s) => s.access);
-  const [page, setPage] = useState<Page>("general");
+  const [page, setPage] = useState<Page>(() => useOffice.getState().settingsPage as Page);
   const close = () => useOffice.setState({ settingsOpen: false });
 
   const pages: { id: Page; label: string; icon: ReactNode }[] = [
     { id: "general", label: "General", icon: <Settings2 size={17} /> },
+    { id: "look", label: "Your look", icon: <Shirt size={17} /> },
     { id: "media", label: "Audio and video", icon: <Mic size={17} /> },
     { id: "notifications", label: "Notifications", icon: <Bell size={17} /> },
     { id: "blocked", label: "Blocked people", icon: <Ban size={17} /> },
@@ -72,13 +77,14 @@ function Settings() {
           </div>
         </nav>
 
-        <button onClick={close} aria-label="Close" className="absolute top-2 right-2 z-10 grid size-9 place-items-center rounded-full text-dim transition hover:bg-hover hover:text-fg sm:top-4 sm:right-4">
+        <SoftButton onClick={close} aria-label="Close" title="Close (Esc)" className="!absolute top-2 right-2 z-10 size-9 px-0 sm:top-4 sm:right-4">
           <X size={18} />
-        </button>
+        </SoftButton>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-8 sm:px-10 sm:pt-12">
           <h2 className="text-[22px] font-bold tracking-tight max-sm:hidden">{title}</h2>
-          {shown === "general" && <GeneralPage close={close} />}
+          {shown === "general" && <GeneralPage openLook={() => setPage("look")} />}
+          {shown === "look" && <LookPage />}
           {shown === "media" && <MediaPage />}
           {shown === "notifications" && <NotificationsPage />}
           {shown === "blocked" && <BlockedPage />}
@@ -111,13 +117,13 @@ function Card({ children, className }: { children: ReactNode; className?: string
 function Row({ label, sub, children, htmlFor }: { label: ReactNode; sub?: ReactNode; children?: ReactNode; htmlFor?: string }) {
   return (
     <div className="flex min-h-[58px] items-center justify-between gap-4 py-3">
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <label htmlFor={htmlFor} className="block text-[14px] font-medium">
           {label}
         </label>
         {sub && <div className="mt-0.5 text-[12.5px] leading-snug text-dim">{sub}</div>}
       </div>
-      {children && <div className="flex min-w-0 shrink-0 items-center justify-end gap-2">{children}</div>}
+      {children && <div className="flex max-w-[62%] min-w-0 items-center justify-end gap-2">{children}</div>}
     </div>
   );
 }
@@ -130,39 +136,62 @@ function SwitchRow({ id, label, sub, on, onChange }: { id: string; label: string
   );
 }
 
-function SoftButton({ className, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      {...rest}
-      className={clsx("flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-hover px-3.5 text-[13px] font-semibold transition hover:bg-line disabled:opacity-40", className)}
-    />
-  );
+// buttons are the library's plush button: oat fur for everyday actions, violet for the main one
+function SoftButton({ className, ...rest }: React.ComponentProps<typeof PlushButton>) {
+  return <PlushButton size="sm" shape="rounded" className={clsx("h-9 gap-1.5 px-4 text-[13px] [&_svg]:size-3.5", className)} {...rest} />;
 }
+const MAIN = "[--plush-button-color:var(--color-accent)] [--plush-button-ink:white]";
 
 const Note = ({ children, className }: { children: ReactNode; className?: string }) => <p className={clsx("mt-2.5 px-1 text-[12.5px] leading-relaxed text-faint", className)}>{children}</p>;
 
 // ---------- pages ----------
 
-const THEMES: { value: ThemePref; label: string; icon: ReactNode }[] = [
-  { value: "system", label: "Follow system", icon: <Monitor size={15} /> },
-  { value: "light", label: "Light", icon: <Sun size={15} /> },
-  { value: "dark", label: "Dark", icon: <Moon size={15} /> },
+const THEMES: { value: ThemePref; label: string; short: string; icon: ReactNode }[] = [
+  { value: "system", label: "Follow system", short: "System", icon: <Monitor size={14} /> },
+  { value: "light", label: "Light", short: "Light", icon: <Sun size={14} /> },
+  { value: "dark", label: "Dark", short: "Dark", icon: <Moon size={14} /> },
+];
+// the segmented control's felt in this app's colours: oat track, dark pad, like the buttons
+const SEGMENTED = "[--plush-segmented-track:oklch(0.89_0.05_75)] [--plush-segmented-pad:oklch(0.3_0.02_60)] [--plush-segmented-ink:oklch(0.42_0.03_60)] [--plush-segmented-ink-active:white]";
+
+// a little crayon swatch for each pane art choice
+const swatch = (background: string) => <span className="block size-3.5 rounded-full" style={{ background }} />;
+const tone = (p: Palette) => `linear-gradient(135deg, ${p.strokes[2]}, ${p.strokes[6]})`;
+const all = [PALETTES.violet, PALETTES.meadow, PALETTES.ocean, PALETTES.sunset];
+const PANE_ARTS: { value: PaneArt; label: string; icon: ReactNode }[] = [
+  { value: "colourful", label: "Colourful", icon: swatch(`conic-gradient(${all.map((p, i) => `${p.strokes[4]} ${i * 25}% ${(i + 1) * 25}%`).join(", ")})`) },
+  { value: "violet", label: "Violet", icon: swatch(tone(PALETTES.violet)) },
+  { value: "ocean", label: "Ocean", icon: swatch(tone(PALETTES.ocean)) },
+  { value: "sunset", label: "Sunset", icon: swatch(tone(PALETTES.sunset)) },
+  { value: "meadow", label: "Meadow", icon: swatch(tone(PALETTES.meadow)) },
+  { value: "plain", label: "Plain", icon: <span className="block size-3.5 rounded-full border border-line bg-raised" /> },
 ];
 
-function GeneralPage({ close }: { close: () => void }) {
+function GeneralPage({ openLook }: { openLook: () => void }) {
   const themePref = useOffice((s) => s.themePref);
+  const paneArt = useOffice((s) => s.paneArt);
   const muted = useOffice((s) => s.muted);
   const minimap = useOffice((s) => s.minimap);
   const game = useOffice((s) => s.game);
   return (
     <>
       <Group title="Account">
-        <AccountCard close={close} />
+        <AccountCard openLook={openLook} />
       </Group>
       <Group title="Appearance">
         <Card>
           <Row label="Theme">
-            <Select label="Theme" value={themePref} options={THEMES} onChange={setTheme} />
+            <PlushSegmented aria-label="Theme" size="sm" value={themePref} onValueChange={(v) => setTheme(v as ThemePref)} className={SEGMENTED}>
+              {THEMES.map((t) => (
+                <PlushSegmentedItem key={t.value} value={t.value} aria-label={t.label} title={t.label}>
+                  {t.icon}
+                  <span className="max-sm:hidden">{t.short}</span>
+                </PlushSegmentedItem>
+              ))}
+            </PlushSegmented>
+          </Row>
+          <Row label="Pane art" sub="Crayon headers on the side panes. Colourful gives each pane its own.">
+            <Select plush label="Pane art" value={paneArt} options={PANE_ARTS} onChange={setPaneArt} />
           </Row>
         </Card>
       </Group>
@@ -177,14 +206,10 @@ function GeneralPage({ close }: { close: () => void }) {
 }
 
 // who you are in the office, and the way to change it
-function AccountCard({ close }: { close: () => void }) {
+function AccountCard({ openLook }: { openLook: () => void }) {
   const me = useOffice((s) => s.me);
   const auth = useOffice((s) => s.auth);
   const acct = auth.account;
-  const edit = () => {
-    close();
-    useOffice.setState({ joinOpen: true });
-  };
   return (
     <Card className="!px-0">
       <div className="flex flex-wrap items-center gap-3.5 px-4 py-3.5">
@@ -194,19 +219,100 @@ function AccountCard({ close }: { close: () => void }) {
           <div className="truncate text-[13px] text-dim">{acct ? `@${acct.login} · saved on every device` : "Guest · saved in this browser only"}</div>
         </div>
         <div className="flex gap-2">
-          <SoftButton onClick={edit}>Name and look</SoftButton>
+          <SoftButton onClick={openLook}>Edit</SoftButton>
           {acct ? (
             <SoftButton onClick={signOut}>Sign out</SoftButton>
           ) : (
             auth.enabled && (
-              <a href={signInURL()} className="flex h-9 shrink-0 items-center gap-2 rounded-xl bg-fg px-3.5 text-[13px] font-semibold text-panel transition hover:opacity-90">
-                <GithubMark size={15} /> Sign in
-              </a>
+              <SoftButton asChild className={MAIN}>
+                <a href={signInURL()}>
+                  <GithubMark size={15} /> Sign in
+                </a>
+              </SoftButton>
             )
           )}
         </div>
       </div>
     </Card>
+  );
+}
+
+// your name and look: edit them here; everyone sees the change when you save
+function LookPage() {
+  const game = useOffice((s) => s.game);
+  const me = useOffice((s) => s.me);
+  const acct = useOffice((s) => s.auth.account);
+  const saved = { name: me?.name ?? acct?.name ?? "", look: me?.lookName ?? acct?.look ?? "hoodie" };
+  const [name, setName] = useState(saved.name);
+  const [look, setLook] = useState(saved.look);
+  const [editing, setEditing] = useState(false);
+  const [done, setDone] = useState(false);
+  const changed = name.trim() !== saved.name || look !== saved.look;
+  const save = () => {
+    const n = name.trim().slice(0, 20) || "guest";
+    game?.join(n, look);
+    // the server saves it to the account; keep our copy in step
+    useOffice.setState((s) => ({ auth: s.auth.account ? { ...s.auth, account: { ...s.auth.account, name: n, look } } : s.auth }));
+    setName(n);
+    setEditing(false);
+    setDone(true);
+    setTimeout(() => setDone(false), 1600);
+  };
+  return (
+    <>
+      <Group title="Name">
+        <Card>
+          {editing ? (
+            <form
+              className="flex items-center gap-2 py-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setEditing(false);
+              }}
+            >
+              <input
+                autoFocus
+                aria-label="Name"
+                value={name}
+                maxLength={20}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="What should people call you?"
+                className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-panel px-3 text-[14px] outline-none placeholder:text-faint focus:border-accent/60"
+              />
+              <SoftButton type="submit">Done</SoftButton>
+            </form>
+          ) : (
+            <Row label={<span className="block truncate">{name.trim() || "guest"}</span>} sub="What people see over your head and in chat.">
+              <SoftButton onClick={() => setEditing(true)}>
+                <PencilLine size={14} /> Edit
+              </SoftButton>
+            </Row>
+          )}
+        </Card>
+      </Group>
+      <Group title="Look">
+        <LookPicker look={look} onChange={setLook} />
+      </Group>
+      <div className="mt-6 flex items-center justify-end gap-2">
+        {changed && (
+          <button
+            type="button"
+            className="h-9 rounded-xl px-3 text-[13px] font-semibold text-dim transition hover:text-fg"
+            onClick={() => {
+              setName(saved.name);
+              setLook(saved.look);
+              setEditing(false);
+            }}
+          >
+            Undo
+          </button>
+        )}
+        <SoftButton onClick={save} disabled={!changed || !me} className={clsx(MAIN, "px-6")}>
+          {done ? <Check size={15} /> : null}
+          {done ? "Saved" : "Save"}
+        </SoftButton>
+      </div>
+    </>
   );
 }
 
@@ -237,6 +343,7 @@ function DeviceRow({ kind, label }: { kind: "audioinput" | "videoinput"; label: 
   return (
     <Row label={label}>
       <Select
+        plush
         label={label}
         value={options.some((o) => o.value === cur) ? cur : ""}
         options={options}
@@ -325,9 +432,9 @@ function AdminPage({ close }: { close: () => void }) {
             className="w-full resize-none rounded-xl bg-transparent px-1 py-1 text-[14px] outline-none placeholder:text-faint"
           />
           <div className="flex justify-end">
-            <button disabled={!text.trim()} className="flex h-9 items-center gap-2 rounded-xl bg-accent px-3.5 text-[13px] font-semibold text-white hover:bg-accent-strong disabled:opacity-40">
+            <SoftButton type="submit" disabled={!text.trim()} className={MAIN}>
               <Megaphone size={15} /> Announce
-            </button>
+            </SoftButton>
           </div>
         </form>
       </Group>
@@ -400,12 +507,12 @@ function AccessPage() {
           <code className="block truncate font-mono text-[13px] text-dim">{link}</code>
         </Card>
         <Note>
-          Whoever opens it gets in. Signed in with GitHub, they become a member for good.{" "}
-          <button onClick={() => game?.access("newInvite")} className="inline-flex items-center gap-1 font-semibold text-dim hover:text-fg">
-            <RefreshCw size={12} /> New link
-          </button>{" "}
-          (the old one stops working).
+          Whoever opens it gets in. Signed in with GitHub, they become a member for good.
         </Note>
+        <SoftButton onClick={() => game?.access("newInvite")} className="mt-3 ml-1" title="Make a new invite link. The old one stops working.">
+          <RefreshCw size={14} /> New link
+        </SoftButton>
+        <Note className="mt-1.5">A new link stops the old one working.</Note>
       </Group>
       <Group title="Members">
         {access.signIn ? (
@@ -425,9 +532,9 @@ function AccessPage() {
                 maxLength={40}
                 className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-panel px-3 text-[13.5px] outline-none placeholder:text-faint focus:border-accent/60"
               />
-              <button disabled={!login.trim()} className="h-9 rounded-xl bg-accent px-4 text-[13px] font-semibold text-white hover:bg-accent-strong disabled:opacity-40">
+              <SoftButton type="submit" disabled={!login.trim()} className={MAIN}>
                 Add
-              </button>
+              </SoftButton>
             </form>
             <Card>
               {access.members.length === 0 ? (
@@ -435,7 +542,7 @@ function AccessPage() {
               ) : (
                 access.members.map((m) => (
                   <Row key={m} label={`@${m}`}>
-                    <SoftButton onClick={() => game?.access("removeMember", { text: m })} className="hover:!text-danger">
+                    <SoftButton onClick={() => game?.access("removeMember", { text: m })} className="[--plush-button-ink:var(--color-danger)]">
                       Remove
                     </SoftButton>
                   </Row>

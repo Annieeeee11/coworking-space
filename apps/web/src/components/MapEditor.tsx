@@ -5,6 +5,8 @@ import { Check, MousePointer2, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { openEditor, pickKind, useOffice } from "@/lib/store";
 import { Button } from "./ui";
+import { FELT, FeltLayer } from "./felt";
+import { PlushFur } from "./plush/plush";
 
 // The map editor (admins): pick a thing and click the floor to place it,
 // drag things to move them, Delete removes the selected one. Everyone sees
@@ -21,65 +23,57 @@ function Panel() {
   const [confirmClear, setConfirmClear] = useState(false);
 
   return (
-    <div className="absolute top-16 left-3 z-20 flex max-h-[calc(100%-180px)] w-[272px] animate-pop flex-col overflow-hidden rounded-2xl border border-line bg-panel/95 shadow-float backdrop-blur">
-      <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
+    <div className={clsx(FELT, "absolute top-16 left-3 z-20 flex max-h-[calc(100%-180px)] w-[304px] animate-pop flex-col rounded-3xl")}>
+      <FeltLayer />
+      <div className="flex items-center gap-3 px-4 pt-4 pb-3">
         <div className="min-w-0 flex-1">
-          <div className="text-[14px] font-bold">Map editor</div>
-          <div className="text-[11.5px] text-dim">{count} placed · everyone sees changes live</div>
+          <h2 className="text-[15px] font-bold">Map editor</h2>
+          <div className="mt-0.5 text-[12px] text-dim">
+            {count} placed · everyone sees it live
+          </div>
         </div>
-        <Button className="h-8 px-3 text-[12.5px]" onClick={() => openEditor(false)}>
+        <Button className="h-9 px-3.5 text-[12.5px]" onClick={() => openEditor(false)}>
           <Check size={14} /> Done
         </Button>
       </div>
 
-      <div className="min-h-0 overflow-y-auto p-3">
-        <div className="grid grid-cols-4 gap-1.5">
-          <button
-            onClick={() => pickKind(null)}
-            aria-pressed={!kind}
-            title="Select and move"
-            className={clsx("flex h-[62px] flex-col items-center justify-center gap-1 rounded-xl border text-[10.5px] font-semibold transition", !kind ? "border-accent bg-accent/15 text-fg" : "border-line text-dim hover:bg-hover")}
-          >
-            <MousePointer2 size={18} />
+      {/* room round the tiles so their fringe isn't clipped by the scroll */}
+      <div className="min-h-0 overflow-y-auto px-4 pt-1 pb-3">
+        <div className="grid grid-cols-3 gap-2.5">
+          <Tile on={!kind} title="Select and move" onClick={() => pickKind(null)}>
+            <MousePointer2 size={20} />
             Select
-          </button>
+          </Tile>
           {kinds.map((k) => (
-            <button
-              key={k.kind}
-              onClick={() => pickKind(kind === k.kind ? null : k.kind)}
-              aria-pressed={kind === k.kind}
-              title={`Place a ${k.label.toLowerCase()}`}
-              className={clsx("flex h-[62px] flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border px-0.5 text-[10.5px] font-semibold transition", kind === k.kind ? "border-accent bg-accent/15 text-fg" : "border-line text-dim hover:bg-hover")}
-            >
+            <Tile key={k.kind} on={kind === k.kind} title={`Place a ${k.label.toLowerCase()}`} onClick={() => pickKind(kind === k.kind ? null : k.kind)}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={k.preview} alt="" className="pixel max-h-8 max-w-[44px] object-contain" style={{ minHeight: 18 }} />
+              <img src={k.preview} alt="" className="pixel max-h-8 max-w-[48px] object-contain" style={{ minHeight: 18 }} />
               <span className="max-w-full truncate">{k.label}</span>
-            </button>
+            </Tile>
           ))}
         </div>
-        <p className="mt-2.5 text-[11.5px] leading-snug text-dim">
+        <p className="mt-3 text-[11.5px] leading-snug text-dim">
           {kind ? "Click the floor to place it. Pick Select to move things." : "Click a thing to select it, drag to move. Arrow keys nudge (Shift: 8px), Delete removes, Esc deselects."}
         </p>
 
         {selected && <Selected key={selected.id} />}
       </div>
 
-      <div className="flex items-center justify-between border-t border-line px-3 py-2">
-        <span className="text-[11px] text-faint">Red areas block walking</span>
+      <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-3">
+        <span className="text-[11.5px] text-faint">Red areas block walking</span>
         {confirmClear ? (
-          <span className="flex gap-1">
-            <button onClick={() => setConfirmClear(false)} className="rounded-lg px-2 py-1 text-[12px] font-semibold text-dim hover:bg-hover">Keep</button>
-            <button
-              onClick={() => { game?.editorClear(); setConfirmClear(false); }}
-              className="rounded-lg bg-danger px-2 py-1 text-[12px] font-semibold text-white hover:brightness-110"
-            >
+          <span className="flex gap-1.5">
+            <Button variant="ghost" className="h-8 px-2.5 text-[12px]" onClick={() => setConfirmClear(false)}>
+              Keep
+            </Button>
+            <Button tint="var(--color-danger)" className="h-8 px-3 text-[12px]" onClick={() => { game?.editorClear(); setConfirmClear(false); }}>
               Remove all {count}
-            </button>
+            </Button>
           </span>
         ) : (
-          <button disabled={!count} onClick={() => setConfirmClear(true)} className="rounded-lg px-2 py-1 text-[12px] font-semibold text-dim hover:bg-hover hover:text-danger disabled:opacity-40">
+          <Button variant="soft" disabled={!count} className="h-8 px-3 text-[12px]" onClick={() => setConfirmClear(true)}>
             Clear all…
-          </button>
+          </Button>
         )}
       </div>
     </div>
@@ -97,9 +91,9 @@ function Selected() {
       <div className="flex items-center justify-between">
         <span className="text-[12.5px] font-semibold">{sel.label}</span>
         <div className="flex gap-1">
-          <button onClick={() => game?.editorDelete()} title="Remove (Delete)" className="flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-semibold text-danger hover:bg-danger/10">
+          <Button tint="var(--color-danger)" title="Remove (Delete)" className="h-7 px-2.5 text-[12px]" onClick={() => game?.editorDelete()}>
             <Trash2 size={13} /> Remove
-          </button>
+          </Button>
           <button onClick={() => game?.editorDeselect()} title="Deselect (Esc)" aria-label="Deselect" className="grid size-7 place-items-center rounded-lg text-dim hover:bg-hover">
             <X size={14} />
           </button>
@@ -118,5 +112,26 @@ function Selected() {
         </form>
       )}
     </div>
+  );
+}
+
+// one tool: a felt pad, violet with white thread when it's the one picked
+function Tile({ on, title, onClick, children }: { on: boolean; title: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      title={title}
+      className={clsx(
+        "relative isolate flex h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl px-1 text-[11.5px] font-semibold outline-none",
+        "transition-[scale,color] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:scale-[1.04] active:scale-[0.95] active:duration-100 motion-reduce:transition-[color] motion-reduce:hover:scale-100 motion-reduce:active:scale-100",
+        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus-visible:outline-solid",
+        on ? "text-white [--plush-color:var(--color-accent)]" : "text-dim hover:text-fg [--plush-color:var(--color-raised)]",
+      )}
+    >
+      <PlushFur fur={on ? 0.9 : 0.45} puff={on ? 0.8 : 0.45} brush={false} />
+      {children}
+    </button>
   );
 }

@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import clsx from "clsx";
 import { AvatarStack, initials } from "./ui";
+import { FELT, FeltLayer } from "./felt";
 
 export type PickItem = { id: string; name: string; sub?: string; avatar?: string; color?: string };
 
@@ -69,7 +70,8 @@ export function PeoplePicker({
       </button>
 
       {open && (
-        <div id={listId} role="group" aria-label={label} className="absolute top-full left-0 z-30 mt-2 w-[min(300px,calc(100vw-32px))] animate-pop rounded-2xl border border-line bg-raised p-1.5 shadow-float">
+        <div id={listId} role="group" aria-label={label} className={clsx(FELT, "absolute top-full left-0 z-30 mt-2 w-[min(300px,calc(100vw-32px))] animate-pop rounded-2xl p-1.5")}>
+          <FeltLayer />
           <ul className="max-h-[min(320px,50dvh)] overflow-y-auto">
             {items.map((i) => {
               const on = selected.includes(i.id);

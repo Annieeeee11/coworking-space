@@ -3,6 +3,8 @@
 import clsx from "clsx";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
+import { PlushFur } from "./plush/plush";
+import { FELT, FeltLayer } from "./felt";
 
 export type SelectOption<T extends string> = { value: T; label: string; icon?: ReactNode };
 
@@ -19,6 +21,7 @@ export function Select<T extends string>({
   onChange,
   label,
   className,
+  plush = false,
 }: {
   value: T;
   options: SelectOption<T>[];
@@ -26,6 +29,8 @@ export function Select<T extends string>({
   /** read out by screen readers, e.g. "Microphone" */
   label: string;
   className?: string;
+  /** a felt button from the plush library, matching the plush switch and buttons */
+  plush?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -131,14 +136,18 @@ export function Select<T extends string>({
         onClick={() => (open ? hide() : show())}
         onKeyDown={onKey}
         className={clsx(
-          "flex h-9 max-w-full min-w-0 items-center gap-2 rounded-xl border border-line bg-panel pr-2.5 pl-3 text-[13px] font-medium transition hover:bg-hover focus-visible:border-accent/60 focus-visible:outline-none",
-          open && "bg-hover",
+          "flex h-9 max-w-full min-w-0 items-center gap-2 rounded-xl pr-2.5 pl-3 text-[13px]",
+          plush
+            ? // the plush button's oat fur and thread; puffs under the pointer like it
+              "relative isolate font-bold text-[oklch(0.27_0.02_60)] [--plush-color:oklch(0.89_0.05_75)] transition-[scale] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] outline-none hover:scale-[1.03] focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-ring focus-visible:outline-solid motion-reduce:transition-none motion-reduce:hover:scale-100"
+            : clsx("border border-line bg-panel font-medium transition hover:bg-hover focus-visible:border-accent/60 focus-visible:outline-none", open && "bg-hover"),
           className,
         )}
       >
-        {current?.icon && <span className="shrink-0 text-dim">{current.icon}</span>}
+        {plush && <PlushFur />}
+        {current?.icon && <span className={clsx("shrink-0", !plush && "text-dim")}>{current.icon}</span>}
         <span className="min-w-0 truncate">{current?.label}</span>
-        <ChevronDown size={15} className={clsx("ml-auto shrink-0 text-dim transition-transform", open && "rotate-180")} />
+        <ChevronDown size={15} strokeWidth={plush ? 2.5 : 2} className={clsx("ml-auto shrink-0 transition-transform", !plush && "text-dim", open && "rotate-180")} />
       </button>
       {open && pos && (
         <div
@@ -147,8 +156,11 @@ export function Select<T extends string>({
           role="listbox"
           aria-label={label}
           style={{ left: pos.left, width: "max-content", minWidth: pos.width, maxWidth: `min(420px, calc(100vw - 16px))`, top: pos.top, bottom: pos.bottom, maxHeight: Math.min(320, pos.maxHeight) }}
-          className="fixed z-[70] animate-pop overflow-y-auto rounded-xl border border-line bg-panel p-1 shadow-float"
+          className={clsx(FELT, "fixed z-[70] flex animate-pop flex-col rounded-2xl")}
         >
+          <FeltLayer />
+          {/* the felt can't scroll, so the options scroll inside it */}
+          <div className="min-h-0 overflow-y-auto p-1.5">
           {options.map((o, i) => {
             const on = o.value === value;
             return (
@@ -160,7 +172,7 @@ export function Select<T extends string>({
                 aria-selected={on}
                 onPointerEnter={() => setActive(i)}
                 onClick={() => pick(i)}
-                className={clsx("flex cursor-default items-center gap-2.5 rounded-lg py-2 pr-3 pl-2 text-[13px]", i === active && "bg-hover", on ? "font-semibold" : "text-fg")}
+                className={clsx("flex cursor-default items-center gap-2.5 rounded-lg py-2 pr-3 pl-2 text-[13px]", i === active && "bg-fg/10", on ? "font-semibold" : "text-fg")}
               >
                 <Check size={15} className={clsx("shrink-0 text-accent", !on && "invisible")} />
                 {o.icon && <span className="shrink-0 text-dim">{o.icon}</span>}
@@ -168,6 +180,7 @@ export function Select<T extends string>({
               </div>
             );
           })}
+          </div>
         </div>
       )}
     </>

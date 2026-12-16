@@ -8,6 +8,9 @@ import { PeoplePane } from "./PeoplePane";
 import { ChatPane } from "./ChatPane";
 import { AgentsPane } from "./AgentsPane";
 import { ActivityPane } from "./ActivityPane";
+import type { CSSProperties } from "react";
+import { CrayonBand, usePalette } from "./Crayon";
+import { PlushButton } from "./plush/plush-button";
 
 const TITLES: Record<Pane, string> = { people: "People", chat: "Chat", agents: "Agents", activity: "Activity" };
 
@@ -18,6 +21,7 @@ export function Sidebar() {
   const nPeople = useOffice((s) => s.people.length + (s.me ? 1 : 0));
   const nAgents = useOffice((s) => s.agents.length);
   const count = pane === "people" ? nPeople : pane === "agents" ? nAgents : null;
+  const palette = usePalette(pane);
 
   return (
     <>
@@ -30,6 +34,28 @@ export function Sidebar() {
         )}
         aria-hidden={!open}
       >
+        {palette ? (
+          // crayon art on: the pane's name drawn into a band, close on top
+          <header className="relative shrink-0">
+            <CrayonBand key={pane} word={TITLES[pane]} palette={palette} className="h-[118px]" />
+            <h2 className="sr-only">
+              {TITLES[pane]}
+              {count !== null && ` (${count})`}
+            </h2>
+            {/* a pale felt button on the band, its X stitched in the pane's dark thread */}
+            <PlushButton
+              onClick={closeSide}
+              aria-label="Close panel"
+              title="Close panel"
+              size="sm"
+              shape="rounded"
+              className="absolute top-3 right-3 size-9 px-0 [--plush-button-color:oklch(0.97_0.008_90)] focus-visible:outline-white"
+              style={{ "--plush-button-ink": palette.ink } as CSSProperties}
+            >
+              <X size={18} />
+            </PlushButton>
+          </header>
+        ) : (
         <header className="flex h-14 shrink-0 items-center gap-2 px-4">
           <h2 className="text-[16px] font-bold tracking-tight">{TITLES[pane]}</h2>
           {count !== null && <span className="rounded-full bg-raised px-2 text-[12px] font-semibold text-dim tabular-nums">{count}</span>}
@@ -38,6 +64,7 @@ export function Sidebar() {
             <X size={18} />
           </IconButton>
         </header>
+        )}
         <div className="min-h-0 flex-1">
           {pane === "people" && <PeoplePane />}
           {pane === "chat" && <ChatPane />}

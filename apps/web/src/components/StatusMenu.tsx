@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { useEffect, useRef } from "react";
 import { Check, Palette } from "lucide-react";
-import { STATUS, useOffice } from "@/lib/store";
+import { openSettings, STATUS, useOffice } from "@/lib/store";
 import type { Status } from "@/lib/types";
 import { StatusDot } from "./ui";
 
@@ -46,7 +46,7 @@ export function StatusMenu({ onClose, className }: { onClose: () => void; classN
       <div className="my-1 h-px bg-line" />
       <button
         onClick={() => {
-          useOffice.setState({ joinOpen: true });
+          openSettings("look");
           onClose();
         }}
         className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-semibold hover:bg-hover"

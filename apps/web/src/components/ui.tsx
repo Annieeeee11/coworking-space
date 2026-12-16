@@ -1,7 +1,9 @@
 "use client";
 
 import clsx from "clsx";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { X } from "lucide-react";
+import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from "react";
+import { PlushButton } from "./plush/plush-button";
 import { STATUS } from "@/lib/store";
 import type { Status } from "@/lib/types";
 
@@ -32,19 +34,42 @@ export function Badge({ n, className }: { n: number; className?: string }) {
   );
 }
 
-export function Button({ variant = "primary", className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "ghost" | "soft" }) {
+/**
+ * The app's button. Primary and soft are felt from the plush library: violet
+ * and oat, or `tint` (a side pane's colour) with white thread. Ghost stays a
+ * plain text button, for quiet actions like Cancel.
+ */
+export function Button({ variant = "primary", tint, className, style, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "ghost" | "soft"; tint?: string }) {
+  if (variant === "ghost")
+    return (
+      <button
+        type="button"
+        className={clsx(
+          "inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3.5 text-[13px] font-semibold text-dim transition hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40",
+          className,
+        )}
+        style={style}
+        {...rest}
+      />
+    );
+  const colour = tint ?? (variant === "primary" ? "var(--color-accent)" : undefined);
   return (
-    <button
-      type="button"
-      className={clsx(
-        "inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3.5 text-[13px] font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40",
-        variant === "primary" && "bg-accent text-white hover:bg-accent-strong",
-        variant === "soft" && "bg-raised text-fg hover:bg-hover",
-        variant === "ghost" && "text-dim hover:bg-hover hover:text-fg",
-        className,
-      )}
+    <PlushButton
+      size="sm"
+      shape="rounded"
+      className={clsx("h-9 gap-1.5 px-4 text-[13px] [&_svg]:size-3.5", className)}
+      style={{ ...(colour && { "--plush-button-color": colour, "--plush-button-ink": "#fff" }), ...style } as CSSProperties}
       {...rest}
     />
+  );
+}
+
+/** A felt close button: an oat plush square with the X stitched on. */
+export function CloseButton({ onClick, label = "Close", small, className }: { onClick: () => void; label?: string; small?: boolean; className?: string }) {
+  return (
+    <Button variant="soft" onClick={onClick} aria-label={label} title={label} className={clsx(small ? "size-8" : "size-9", "shrink-0 px-0", className)}>
+      <X size={small ? 15 : 17} />
+    </Button>
   );
 }
 

@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Bot, Check, ChevronDown, Copy } from "lucide-react";
 import clsx from "clsx";
 import { useOffice } from "@/lib/store";
+import { TabChip, usePalette } from "./Crayon";
 
 // Where teammates get the office app from. Set NEXT_PUBLIC_REPO_URL to use a fork.
 const REPO_URL = process.env.NEXT_PUBLIC_REPO_URL ?? "https://github.com/Annieeeee11/coworking-space";
@@ -37,6 +38,7 @@ const shellName = (name: string) => name.replace(/["`$\\!]/g, "").trim() || "you
 // just the steps (for a dialog that has its own title); otherwise a card that
 // folds open.
 export function BringAgents({ name, open: always = false, defaultOpen = false, className }: { name: string; open?: boolean; defaultOpen?: boolean; className?: string }) {
+  const palette = usePalette("agents");
   const [unfolded, setOpen] = useState(defaultOpen);
   const open = always || unfolded;
   const [picked, setPicked] = useState<Platform | null>(null);
@@ -54,9 +56,10 @@ export function BringAgents({ name, open: always = false, defaultOpen = false, c
   const join = `${windows ? ".\\coworking-space.exe" : "./coworking-space"} --join ${office} --join-token <JOIN_TOKEN> --name "${shellName(name)}"`;
 
   return (
-    <div className={clsx("rounded-2xl border border-accent/35 bg-accent/[0.07]", always && "pt-3", className)}>
+    // in a dialog: a tinted card; in the Agents pane: plain, no box, with a line under it
+    <div className={clsx(always ? "rounded-2xl border border-accent/35 bg-accent/[0.07] pt-3" : "border-b border-line", className)}>
       {!always && (
-        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-3 p-3 text-left">
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-3 py-3 text-left">
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent text-white">
             <Bot size={18} />
           </span>
@@ -68,7 +71,7 @@ export function BringAgents({ name, open: always = false, defaultOpen = false, c
         </button>
       )}
       {open && (
-        <ol className="space-y-3 px-3 pb-3 text-[12.5px]">
+        <ol className={clsx("space-y-3.5 pb-4 text-[12.5px]", always ? "px-3" : "pt-1")}>
           <Step n={1} title="Run your agents with Agent Orchestrator">
             The office reads the agents AO is running on your computer. Nothing to set up here if AO is already running.
           </Step>
@@ -81,9 +84,11 @@ export function BringAgents({ name, open: always = false, defaultOpen = false, c
                   role="radio"
                   aria-checked={p.id === platform.id}
                   onClick={() => setPicked(p.id)}
-                  className={clsx("rounded-lg px-2 py-1 text-[11.5px] font-semibold transition", p.id === platform.id ? "bg-fg text-base" : "bg-panel text-dim hover:text-fg")}
+                  className="group shrink-0 rounded-full text-[11.5px] font-semibold"
                 >
-                  {p.label}
+                  <TabChip on={p.id === platform.id} palette={palette} className="h-7 px-2.5">
+                    {p.label}
+                  </TabChip>
                 </button>
               ))}
             </div>
@@ -116,7 +121,7 @@ export function BringAgents({ name, open: always = false, defaultOpen = false, c
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
     <li className="flex gap-2.5">
-      <span className="grid size-5 shrink-0 place-items-center rounded-full bg-panel text-[11px] font-bold text-dim tabular-nums">{n}</span>
+      <span className="grid size-5 shrink-0 place-items-center rounded-full bg-raised text-[11px] font-bold text-dim tabular-nums ring-1 ring-line">{n}</span>
       <div className="min-w-0 flex-1 space-y-1.5 leading-snug">
         <div className="font-semibold">{title}</div>
         <div className="space-y-1.5 text-dim">{children}</div>

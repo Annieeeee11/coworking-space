@@ -2,142 +2,127 @@
 
 import clsx from "clsx";
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { afterFirstEnter, signInURL, signOut, useOffice } from "@/lib/store";
 import { GithubMark } from "./ui";
 import { NightArt } from "./Welcome";
-import { AvatarMaker, startCode } from "./AvatarMaker";
-import { parseLook } from "@/engine/looks";
+import { LookPicker } from "./LookPicker";
+import { PlushButton } from "./plush/plush-button";
 
 export function JoinDialog() {
   const open = useOffice((s) => s.joinOpen);
   const game = useOffice((s) => s.game);
-  // mounted fresh each time it opens, so the fields start from the saved profile
-  return open && game ? <JoinForm /> : null;
+  const me = useOffice((s) => s.me);
+  // first visit only: once you are in, your name and look live in Settings
+  return open && game && !me ? <JoinForm /> : null;
 }
 
+// Two short steps instead of one tall card: who you are, then how you look.
 function JoinForm() {
   const game = useOffice((s) => s.game);
-  const looks = useOffice((s) => s.looks);
-  const me = useOffice((s) => s.me);
   const auth = useOffice((s) => s.auth);
   const theme = useOffice((s) => s.theme);
   const acct = auth.account;
   // signed in: start from the saved profile; otherwise from this browser
-  const [name, setName] = useState(() => me?.name ?? (acct?.name || game?.savedProfile().name) ?? "");
-  const [look, setLook] = useState(() => me?.lookName ?? (acct?.look || game?.savedProfile().look) ?? "hoodie");
-  const [custom, setCustom] = useState(() => !!parseLook(look));
+  const [name, setName] = useState(() => (acct?.name || game?.savedProfile().name) ?? "");
+  const [look, setLook] = useState(() => (acct?.look || game?.savedProfile().look) ?? "hoodie");
+  const [step, setStep] = useState<"name" | "look">("name");
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    input.current?.focus();
-  }, []);
+    if (step === "name") input.current?.focus();
+  }, [step]);
 
-  const firstTime = !me;
-
-  const submit = () => {
+  const enter = () => {
     const n = name.trim().slice(0, 20) || "guest";
     game?.join(n, look);
     // the server saves it to the account; keep our copy in step
     useOffice.setState((s) => ({ joinOpen: false, auth: s.auth.account ? { ...s.auth, account: { ...s.auth.account, name: n, look } } : s.auth }));
-    input.current?.blur();
-    if (firstTime) afterFirstEnter(true);
+    afterFirstEnter(true);
   };
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => !firstTime && useOffice.setState({ joinOpen: false })}>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 backdrop-blur-sm">
       <form
-        onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          submit();
+          if (step === "name") setStep("look");
+          else enter();
         }}
-        aria-label={firstTime ? "Welcome to the office" : "Your name and look"}
-        className="max-h-[92dvh] w-full max-w-[480px] animate-pop overflow-y-auto rounded-[28px] bg-panel shadow-2xl ring-1 ring-line"
+        aria-label={step === "name" ? "Welcome to the office" : "Pick your look"}
+        className="max-h-[92dvh] w-full max-w-[440px] animate-pop overflow-y-auto rounded-[28px] bg-panel shadow-2xl ring-1 ring-line"
       >
-        {/* the art fades into the card, so repaint it when the theme changes */}
-        <NightArt key={theme} word={firstTime ? "Hello" : "New look?"} edge="--color-panel" className="aspect-[2.5/1]" />
-        <div className="px-6 pb-6 sm:px-8 sm:pb-8">
-        <div className="text-center">
-          <h2 className="text-[22px] font-bold tracking-tight">{firstTime ? "Welcome to the office" : "Your name and look"}</h2>
-          <p className="mx-auto mt-1.5 max-w-[360px] text-[14px] leading-relaxed text-balance text-dim">
-            {firstTime ? "Pick a name and a look, then walk around, chat, and check on the agents at work." : "Everyone in the office sees the change right away."}
-          </p>
-        </div>
-
-        <AccountRow enabled={auth.enabled} />
-
-        <label className="mt-5 block text-[12px] font-semibold text-dim">Name</label>
-        <input
-          ref={input}
-          value={name}
-          maxLength={20}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="What should people call you?"
-          className="mt-1.5 h-12 w-full rounded-2xl border border-line bg-raised px-4 text-[14px] outline-none placeholder:text-faint focus:border-accent/60"
-        />
-
-        <div className="mt-5 flex items-center justify-between">
-          <span className="text-[12px] font-semibold text-dim">Look</span>
-          <div className="flex rounded-full bg-raised p-1 text-[12px] font-semibold">
-            {(["Presets", "Make your own"] as const).map((t, i) => (
-              <button
-                key={t}
-                type="button"
-                aria-pressed={custom === (i === 1)}
-                onClick={() => {
-                  setCustom(i === 1);
-                  if (i === 1) setLook(startCode(look));
-                }}
-                className={clsx("rounded-full px-3 py-1 transition", custom === (i === 1) ? "bg-panel text-fg shadow-sm" : "text-dim hover:text-fg")}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-        </div>
-        {custom ? (
-          <div className="mt-2.5">
-            <AvatarMaker value={look} onChange={setLook} />
-          </div>
+        {step === "name" ? (
+          <>
+            {/* the art fades into the card, so repaint it when the theme changes */}
+            <NightArt key={theme} word="Hello" edge="--color-panel" className="aspect-[3/1]" />
+            <div className="px-6 pb-6 sm:px-8 sm:pb-7">
+              <div className="text-center">
+                <h2 className="text-[22px] font-bold tracking-tight">Welcome to the office</h2>
+                <p className="mx-auto mt-1.5 max-w-[340px] text-[14px] leading-relaxed text-balance text-dim">Walk around, chat, and check on the agents at work.</p>
+              </div>
+              <AccountRow enabled={auth.enabled} />
+              <label htmlFor="join-name" className="mt-5 block text-[12px] font-semibold text-dim">
+                Name
+              </label>
+              <input
+                id="join-name"
+                ref={input}
+                value={name}
+                maxLength={20}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="What should people call you?"
+                className="mt-1.5 h-12 w-full rounded-2xl border border-line bg-raised px-4 text-[14px] outline-none placeholder:text-faint focus:border-accent/60"
+              />
+              <Steps at={0} />
+              <PrimaryButton>Continue</PrimaryButton>
+            </div>
+          </>
         ) : (
-          <div className="mt-1.5 grid grid-cols-4 gap-2">
-            {looks.map((l) => (
+          <div className="px-6 pt-5 pb-6 sm:px-8 sm:pb-7">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                key={l.key}
-                onClick={() => setLook(l.key)}
-                aria-pressed={look === l.key}
-                className={clsx(
-                  "flex flex-col items-center gap-1.5 rounded-2xl border p-2.5 pb-2 text-[12px] font-semibold transition",
-                  look === l.key ? "border-accent bg-accent/15 text-fg" : "border-line bg-raised/60 text-dim hover:bg-raised",
-                )}
+                onClick={() => setStep("name")}
+                aria-label="Back"
+                className="-ml-2 grid size-9 place-items-center rounded-full text-dim transition hover:bg-hover hover:text-fg"
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={l.preview} alt="" className="pixel h-12 w-[38px]" />
-                {l.label}
+                <ArrowLeft size={18} />
               </button>
-            ))}
+              <h2 className="text-[20px] font-bold tracking-tight">Pick your look</h2>
+            </div>
+            <p className="mt-1 text-[13.5px] text-dim">
+              Hi {name.trim() || "guest"}. You can change this any time in Settings.
+            </p>
+            <div className="mt-5">
+              <LookPicker look={look} onChange={setLook} />
+            </div>
+            <Steps at={1} />
+            <PrimaryButton>Enter the office</PrimaryButton>
           </div>
         )}
-
-        <div className="mt-7 flex gap-2">
-          {!firstTime && (
-            <button type="button" className="h-12 flex-1 rounded-full text-[14px] font-semibold text-dim transition hover:bg-hover hover:text-fg" onClick={() => useOffice.setState({ joinOpen: false })}>
-              Cancel
-            </button>
-          )}
-          <button
-            type="submit"
-            className="flex h-12 flex-[2] items-center justify-center gap-2.5 rounded-full bg-fg text-[15px] font-semibold text-panel transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
-            {firstTime ? "Enter the office" : "Save"}
-            <ArrowRight size={17} strokeWidth={2.4} />
-          </button>
-        </div>
-        </div>
       </form>
     </div>
+  );
+}
+
+// two dots under each step, so you know there is one more
+function Steps({ at }: { at: number }) {
+  return (
+    <div className="mt-6 flex justify-center gap-1.5" aria-label={`Step ${at + 1} of 2`}>
+      {[0, 1].map((i) => (
+        <span key={i} className={clsx("h-1.5 rounded-full transition-all", i === at ? "w-5 bg-fg" : "w-1.5 bg-line")} />
+      ))}
+    </div>
+  );
+}
+
+function PrimaryButton({ children }: { children: React.ReactNode }) {
+  return (
+    <PlushButton type="submit" className="mt-4 h-12 w-full text-[15px] [--plush-button-color:var(--color-accent)] [--plush-button-ink:white]">
+      {children}
+      <ArrowRight size={17} strokeWidth={2.4} />
+    </PlushButton>
   );
 }
 

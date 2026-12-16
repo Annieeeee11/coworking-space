@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, DoorOpen, Hand, MapPin, MessageSquare, Moon, Search, Settings, Sun, User } from "lucide-react";
-import { openChat, openDM, setTheme, showPane, useOffice } from "@/lib/store";
+import { openChat, openDM, openSettings, setTheme, showPane, useOffice } from "@/lib/store";
 import { Avatar, Kbd } from "./ui";
 
 interface Item {
@@ -50,7 +50,7 @@ function Palette() {
       ...people.map((p) => ({ id: "wave:" + p.id, group: "Actions", label: `Wave at ${p.name}`, icon: <Hand size={17} />, run: () => game?.wave(p.id) })),
       { id: "cmd:agents", group: "Actions", label: "Show agents", icon: <Bot size={17} />, run: () => showPane("agents") },
       { id: "cmd:theme", group: "Actions", label: theme === "light" ? "Switch to dark mode" : "Switch to light mode", icon: theme === "light" ? <Moon size={17} /> : <Sun size={17} />, run: () => setTheme(theme === "light" ? "dark" : "light") },
-      { id: "cmd:settings", group: "Actions", label: "Settings", icon: <Settings size={17} />, run: () => useOffice.setState({ settingsOpen: true }) },
+      { id: "cmd:settings", group: "Actions", label: "Settings", icon: <Settings size={17} />, run: () => openSettings() },
     );
     return out;
   }, [people, agents, game, theme]);

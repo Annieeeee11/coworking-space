@@ -4,21 +4,12 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import clsx from "clsx";
 import { useOffice } from "@/lib/store";
+import { rng } from "./Crayon";
+import { PlushButton } from "./plush/plush-button";
 
 // The card's own colour: the art fades into it at the bottom.
 const CARD = "#15161d";
 const SKY = ["#2b2378", "#3a2c99", "#4633b2", "#5439bd", "#6342c4", "#7347b6", "#8b52ad", "#a65fa6", "#bf6f9f"];
-
-/** A small seeded random, so the same word always gets the same sky. */
-function rng(seed: number) {
-  return () => {
-    seed |= 0;
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 function paint(cv: HTMLCanvasElement, word: string, edge: string) {
   const w = cv.clientWidth, h = cv.clientHeight;
@@ -207,17 +198,18 @@ export function WelcomeCard({
       <div className={clsx(full ? "flex flex-1 flex-col items-center px-6 pt-4 pb-12" : "px-7 pt-1 pb-8 min-[480px]:px-10")}>
         <h1 className={clsx("font-bold tracking-tight", full ? "text-[clamp(24px,3.2vw,34px)]" : "text-[22px]")}>{title}</h1>
         <p className={clsx("mx-auto mt-2 leading-relaxed text-balance text-white/60", full ? "max-w-[520px] text-[clamp(15px,1.4vw,17px)]" : "max-w-[440px] text-[14.5px]")}>{children}</p>
-        <button
-          type="button"
+        {/* cream felt from the plush library, the warm light on the night sky */}
+        <PlushButton
           onClick={action.onClick}
+          size={full ? "lg" : "md"}
           className={clsx(
-            "inline-flex items-center gap-2.5 rounded-full bg-[#f6f1e4] font-semibold text-[#15161d] transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5c35a]",
+            "[--plush-button-color:#f6f1e4] [--plush-button-ink:#15161d] focus-visible:outline-[#f5c35a]",
             full ? "mt-8 h-14 px-8 text-[16px]" : "mt-6 h-12 px-7 text-[15px]",
           )}
         >
           {action.label}
           <ArrowRight size={full ? 18 : 17} strokeWidth={2.4} />
-        </button>
+        </PlushButton>
       </div>
     </div>
   );

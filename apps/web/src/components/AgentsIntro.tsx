@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import { X } from "lucide-react";
 import { showHelpOnce, useOffice } from "@/lib/store";
-import { Button } from "./ui";
+import { Button, CloseButton } from "./ui";
 import { BringAgents } from "./BringAgents";
 
 // Shown once per browser, right after you first walk in: the steps and the exact
@@ -39,9 +38,7 @@ export function AgentsIntro() {
               Run these on your computer and the agents you have in Agent Orchestrator walk into the office with you. Everyone sees what they&apos;re working on, and you can message yours from here.
             </p>
           </div>
-          <button onClick={close} aria-label="Close" className="rounded-lg p-1.5 text-dim hover:bg-hover hover:text-fg">
-            <X size={18} />
-          </button>
+          <CloseButton onClick={close} />
         </div>
         <BringAgents name={name} open className="mt-5" />
         <p className="mt-3 text-[12px] text-faint">You can find these steps again any time in Agents (G).</p>

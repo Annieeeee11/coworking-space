@@ -9,6 +9,9 @@ export type Pane = "people" | "chat" | "agents" | "activity";
 export type Theme = "light" | "dark";
 /** What the person picked: a theme, or whatever the computer is set to. */
 export type ThemePref = Theme | "system";
+/** The crayon art on the side panes: each pane its own colour, one colour for all, or none. */
+export type PaneArt = "colourful" | "violet" | "ocean" | "sunset" | "meadow" | "plain";
+const PANE_ARTS: PaneArt[] = ["colourful", "violet", "ocean", "sunset", "meadow", "plain"];
 
 export interface Activity {
   id: number;
@@ -82,8 +85,11 @@ interface State {
   minimap: boolean;
   paletteOpen: boolean;
   settingsOpen: boolean;
+  /** the page Settings opens on; read once when it opens */
+  settingsPage: string;
   theme: Theme;
   themePref: ThemePref;
+  paneArt: PaneArt;
   mic: boolean;
   cam: boolean;
   mediaError: string | null;
@@ -171,8 +177,10 @@ export const useOffice = create<State>(() => ({
   minimap: true,
   paletteOpen: false,
   settingsOpen: false,
+  settingsPage: "general",
   theme: "light",
   themePref: "light",
+  paneArt: "colourful",
   mic: false,
   cam: false,
   mediaError: null,
@@ -204,6 +212,21 @@ export const useOffice = create<State>(() => ({
   editor: { open: false, kind: null, selected: null, count: 0 },
   tileEmotes: {},
 }));
+
+/** Opens Settings on one page, such as "look". */
+export function openSettings(page = "general") {
+  set({ settingsOpen: true, settingsPage: page });
+}
+
+export function setPaneArt(art: PaneArt) {
+  set({ paneArt: art });
+  localStorage.setItem("cw.paneArt", art);
+}
+/** The saved pane art, read once at start. */
+export function loadPaneArt() {
+  const saved = localStorage.getItem("cw.paneArt") as PaneArt | null;
+  if (saved && PANE_ARTS.includes(saved)) set({ paneArt: saved });
+}
 
 let darkQuery: MediaQueryList | null = null;
 
@@ -637,8 +660,12 @@ function decideJoin() {
   if (!joinWanted || !s.auth.loaded || !s.game) return;
   joinWanted = false;
   const a = s.auth.account;
-  if (a && a.name && a.look) {
-    s.game.join(a.name, a.look);
+  // signed in with a saved profile, or a guest who picked a name in this
+  // browser before: walk straight in. Only a first visit asks (the welcome pop-up).
+  const guest = s.game.savedProfile();
+  const known = a && a.name && a.look ? { name: a.name, look: a.look } : !a && localStorage.getItem("cw.name") ? guest : null;
+  if (known) {
+    s.game.join(known.name, known.look);
     // been here before on this browser: say hello; otherwise the first-visit steps
     if (localStorage.getItem("cw.agentsIntro")) set({ welcomeBack: true });
     else afterFirstEnter(false);
