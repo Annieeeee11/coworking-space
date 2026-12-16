@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coworking space</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="map" width="480" height="270" aria-label="Pixel office with your agent-orchestrator sessions"></canvas>
+</div>
+
+<div id="hud">
+  <span class="pill title">Coworking space</span>
+  <span class="pill" id="modeBadge">…</span>
+  <span class="pill" id="counts">connecting…</span>
+  <button class="pill btn" id="lookBtn" type="button">change look</button>
+  <span class="pill" id="muteHint">M: sound on</span>
+</div>
+
+<aside id="card" hidden>
+  <button id="cardClose" type="button" aria-label="Close">×</button>
+  <img id="cardPfp" alt="" width="40" height="40">
+  <div class="cardText">
+    <div id="cardName"></div>
+    <div id="cardTitle"></div>
+    <div id="cardMeta"></div>
+    <div class="cardRow"><span id="cardGoal"></span><span id="cardRole" class="chip"></span></div>
+  </div>
+</aside>
+
+<div id="keysHint">WASD / arrows or click the floor to walk · click an agent to message it · 1–4 emotes · M mute</div>
+
+<form id="promptBar" autocomplete="off">
+  <input id="prompt" type="text" maxlength="2000" placeholder="click an agent first…" disabled>
+  <div id="status" aria-live="polite"></div>
+</form>
+
+<div id="join" hidden>
+  <form id="joinForm" class="joinBox" autocomplete="off">
+    <h1>Join the office</h1>
+    <label for="joinName">Your name</label>
+    <input id="joinName" maxlength="20" required>
+    <div class="lookLabel">Pick a look</div>
+    <div id="lookPick"></div>
+    <button type="submit">Walk in</button>
+  </form>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
