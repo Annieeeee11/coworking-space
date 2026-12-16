@@ -7,16 +7,31 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<aside id="side" aria-label="People, rooms and chat">
+  <div class="sideHead"><span class="brand">Coworking space</span><button id="sideClose" type="button" title="Hide panel">«</button></div>
+  <input id="search" type="search" placeholder="Search people & agents" autocomplete="off">
+  <div class="sideScroll">
+    <section><h2>Rooms</h2><ul id="roomList"></ul></section>
+    <section><h2>People <span id="peopleCount"></span></h2><ul id="peopleList"></ul></section>
+    <section><h2>Agents <span id="agentCount"></span></h2><ul id="agentList"></ul></section>
+  </div>
+  <section id="chat" aria-label="Chat">
+    <div id="chatTabs" role="tablist"></div>
+    <ol id="chatLog" aria-live="polite"></ol>
+    <form id="chatForm" autocomplete="off"><input id="chatInput" type="text" maxlength="400" placeholder="join to chat…" disabled></form>
+  </section>
+</aside>
+<div id="toasts" aria-live="polite"></div>
+
 <div id="stage">
   <canvas id="map" width="480" height="270" aria-label="Pixel office with your agent-orchestrator sessions"></canvas>
 </div>
 
 <div id="hud">
-  <span class="pill title">Coworking space</span>
+  <button class="pill btn" id="sideBtn" type="button" title="People, rooms and chat">☰ <span id="unread" hidden></span></button>
   <span class="pill" id="modeBadge">…</span>
   <span class="pill" id="counts">connecting…</span>
   <span class="pill" id="owners" hidden></span>
-  <button class="pill btn" id="chatBtn" type="button" aria-expanded="true">chat <span id="unread" hidden></span></button>
   <button class="pill btn" id="lookBtn" type="button">change look</button>
   <span class="pill" id="muteHint">M: sound on</span>
 </div>
@@ -32,15 +47,7 @@
   </div>
 </aside>
 
-<section id="chat" aria-label="Office chat">
-  <header>office chat <span id="chatWho"></span></header>
-  <ol id="chatLog" aria-live="polite"></ol>
-  <form id="chatForm" autocomplete="off">
-    <input id="chatInput" type="text" maxlength="400" placeholder="join to chat…" disabled>
-  </form>
-</section>
-
-<div id="keysHint">WASD / arrows or click the floor to walk · click an agent to message it (owner only) · T chat · 1–4 emotes · M mute</div>
+<div id="keysHint">WASD / arrows or click the floor to walk · click an agent to message it · T chat · 1–4 emotes · M mute</div>
 
 <form id="promptBar" autocomplete="off">
   <input id="prompt" type="text" maxlength="2000" placeholder="click an agent first…" disabled>

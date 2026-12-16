@@ -75,7 +75,7 @@ function isBlocked(x, y) { const cx = Math.floor(x / CELL), cy = Math.floor(y / 
 
 const desks = [];
 function addPod(x0, deskY, pod) { for (let i = 0; i < 6; i++) { const x = x0 + i * 28; desks.push({ x, y: deskY, pod, seat: { x: x + 12, y: deskY + 22 }, owner: null, prop: hash(pod + i + 'd' + deskY) % 6 }); } }
-addPod(18, 46, 'A'); addPod(18, 86, 'A'); addPod(298, 46, 'B'); addPod(298, 86, 'B'); addPod(18, 140, 'C');
+addPod(18, 46, 'A'); addPod(18, 86, 'A'); addPod(298, 46, 'B'); addPod(298, 86, 'B');
 
 const boardSeats = [];
 for (let i = 0; i < 5; i++) { boardSeats.push({ x: 52 + i * 24, y: 210, dir: 'down' }); boardSeats.push({ x: 52 + i * 24, y: 246, dir: 'up' }); }
@@ -90,14 +90,49 @@ const spots = [
   { x: 428, y: 213, dir: 'left', pose: 'stand', word: 'ping pong', pong: 'R' },
   { x: 450, y: 150, dir: 'up', pose: 'stand', word: 'reading' },
   { x: 442, y: 177, dir: 'down', pose: 'sit', word: 'chilling' },
-  { x: 462, y: 189, dir: 'down', pose: 'sit', word: 'chilling' },
+  { x: 462, y: 183, dir: 'down', pose: 'sit', word: 'chilling' },
   { x: 450, y: 244, dir: 'up', pose: 'stand', word: 'arcade' },
 ].map((s) => ({ ...s, owner: null }));
 
 const labels = [
-  { x: 100, y: 40, t: 'workers' }, { x: 380, y: 40, t: 'orchestrators & bots' }, { x: 100, y: 134, t: 'pairing pod' },
-  { x: 70, y: 186, t: 'repo activity' }, { x: 300, y: 173, t: 'lounge' }, { x: 390, y: 193, t: 'game corner' },
+  { x: 100, y: 40, t: 'workers' }, { x: 380, y: 40, t: 'orchestrators & bots' },
 ];
+
+// ---------- meeting rooms (geometry comes from the server in hello) ----------
+let ROOMS = [];
+let myRoom = '';
+function roomAt(x, y) { for (const r of ROOMS) if (x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h) return r; return null; }
+function roomById(id) { return ROOMS.find((r) => r.id === id) || null; }
+function doorSpans(r, side) { return r.doors.filter((d) => d.side === side).map((d) => [d.at, d.at + d.w]); }
+function inDoor(spans, off) { return spans.some(([a, b]) => off >= a && off < b); }
+// doorPoint: just outside a room's first door, for walking in
+function doorPoint(r) {
+  const d = r.doors[0];
+  if (d.side === 'top') return { x: r.x + d.at + d.w / 2, y: r.y - 4 };
+  if (d.side === 'bottom') return { x: r.x + d.at + d.w / 2, y: r.y + r.h + 4 };
+  if (d.side === 'left') return { x: r.x - 4, y: r.y + d.at + d.w / 2 };
+  return { x: r.x + r.w + 4, y: r.y + d.at + d.w / 2 };
+}
+function applyRooms(list) {
+  if (ROOMS.length || !list || !list.length) return;
+  ROOMS = list;
+  for (const r of ROOMS) {
+    const c0 = Math.floor(r.x / CELL), c1 = Math.floor((r.x + r.w - 1) / CELL);
+    const r0 = Math.floor(r.y / CELL), r1 = Math.floor((r.y + r.h - 1) / CELL);
+    const top = doorSpans(r, 'top'), bot = doorSpans(r, 'bottom'), lef = doorSpans(r, 'left'), rig = doorSpans(r, 'right');
+    for (let cx = c0; cx <= c1; cx++) {
+      const off = cx * CELL - r.x;
+      if (!inDoor(top, off)) blocked[r0 * GW + cx] = 1;
+      if (!inDoor(bot, off) && r1 < GH) blocked[r1 * GW + cx] = 1;
+    }
+    for (let cy = r0; cy <= r1; cy++) {
+      const off = cy * CELL - r.y;
+      if (!inDoor(lef, off)) blocked[cy * GW + c0] = 1;
+      if (!inDoor(rig, off)) blocked[cy * GW + c1] = 1;
+    }
+  }
+  bakedBucket = -1; // rebake with walls
+}
 const lamps = [[100, 80], [380, 80], [100, 150], [241, 104], [262, 214], [390, 212], [100, 222], [450, 160], [207, 176]];
 
 // obstacles (walls + furniture)
@@ -111,7 +146,7 @@ block(222, 200, 40, 14);                                   // coffee table
 block(360, 200, 60, 24);                                   // ping pong
 block(434, 128, 32, 14);                                   // bookshelf
 block(442, 226, 16, 14);                                   // arcade
-const plants = [[192, 44, 0], [292, 128, 1], [472, 252, 2], [346, 258, 0], [6, 126, 1], [196, 168, 2], [470, 124, 0], [8, 264, 2], [186, 264, 1], [330, 182, 1]];
+const plants = [[192, 44, 0], [292, 128, 1], [464, 256, 2], [356, 256, 0], [6, 120, 1], [192, 120, 2], [470, 124, 0], [24, 256, 2], [176, 256, 1], [324, 186, 1]];
 for (const [x, y] of plants) block(x - 4, y - 8, 8, 8);
 
 // ---------- pathfinding (A* on a 6px grid) ----------
@@ -331,14 +366,14 @@ function bakeMap(hour) {
   };
   checker(10, 38, 180, 80, '#9aa1ad', '#939ba7', '#7d8491', '#b4bac4');
   checker(290, 38, 180, 80, '#9aa1ad', '#939ba7', '#7d8491', '#b4bac4');
-  checker(10, 132, 180, 40, '#a3a3b8', '#9b9bb0', '#84849a', '#bdbdd0');
+  checker(18, 132, 72, 36, '#b9c7d8', '#b1bfd0', '#97a6b9', '#d3deea');   // huddle A
+  checker(108, 132, 72, 36, '#d8c3b1', '#d0bba9', '#b9a28f', '#ecdccd'); // huddle B
   checker(10, 182, 180, 80, '#a9b5c4', '#a1adbc', '#8693a3', '#c3cdd9');
-  for (let i = 0; i < 144; i += 8) R(200 + i, 168, 8, 94, (i / 8) % 2 ? '#8d88cc' : '#9792d6');
-  R(200, 168, 144, 1, '#6f6ab0'); R(200, 261, 144, 1, '#6f6ab0'); R(200, 168, 1, 94, '#6f6ab0'); R(343, 168, 1, 94, '#6f6ab0');
-  for (let i = 204; i < 340; i += 6) { R(i, 170, 3, 1, '#b4b0e6'); R(i, 259, 3, 1, '#b4b0e6'); }
-  for (let i = 202; i < 344; i += 4) { R(i, 262, 1, 2, '#c9c5ef'); } // tassels
+  for (let i = 0; i < 128; i += 8) R(204 + i, 174, 8, 84, (i / 8) % 2 ? '#8d88cc' : '#9792d6');
+  R(204, 174, 128, 1, '#6f6ab0'); R(204, 257, 128, 1, '#6f6ab0'); R(204, 174, 1, 84, '#6f6ab0'); R(331, 174, 1, 84, '#6f6ab0');
+  for (let i = 208; i < 328; i += 6) { R(i, 176, 3, 1, '#b4b0e6'); R(i, 255, 3, 1, '#b4b0e6'); }
   // game corner mat
-  checker(346, 192, 120, 64, '#c4d9c9', '#bcd2c1', '#9fb9a6');
+  checker(348, 198, 120, 60, '#c4d9c9', '#bcd2c1', '#9fb9a6');
   // welcome rug
   g.fillStyle = '#d99a52'; g.beginPath(); g.ellipse(241, 104, 31, 19, 0, 0, 7); g.fill();
   g.fillStyle = '#e7b56a'; g.beginPath(); g.ellipse(241, 104, 29, 17, 0, 0, 7); g.fill();
@@ -412,7 +447,7 @@ function bakeMap(hour) {
     R(x + 2, y + 1, 2, 2, ['#f2e27a', '#ff9fb2', '#9fd3f5'][d.prop % 3]); // sticky note
   }
   // trash bins at pod ends
-  for (const [bx, by] of [[184, 62], [464, 62], [184, 102], [464, 102], [184, 156]]) { R(bx, by, 5, 6, '#7b8494'); R(bx, by, 5, 1, '#9aa4b4'); R(bx + 1, by + 1, 3, 1, '#555b6a'); }
+  for (const [bx, by] of [[184, 62], [464, 62], [184, 102], [464, 102]]) { R(bx, by, 5, 6, '#7b8494'); R(bx, by, 5, 1, '#9aa4b4'); R(bx + 1, by + 1, 3, 1, '#555b6a'); }
 
   // boardroom
   for (const s of boardSeats) { const cy = s.dir === 'down' ? 202 : 240; R(s.x - 4, cy, 8, 6, '#3b4252'); R(s.x - 3, cy + 1, 6, 2, '#4b5366'); }
@@ -451,7 +486,37 @@ function bakeMap(hour) {
   for (let i = 0; i < 5; i++) R(437 + i * 5, 136, 3, 5, ['#d9d2c3', '#3f7a5a', '#7b8494', '#e0697a', '#6b8ff0'][i]);
   R(462, 136, 2, 5, '#4caf50');
   g.fillStyle = '#4a86c8'; g.beginPath(); g.ellipse(442, 177, 7, 5, 0, 0, 7); g.fill(); g.fillStyle = '#5aa0e6'; g.beginPath(); g.ellipse(442, 176, 6, 4, 0, 0, 7); g.fill(); R(439, 174, 3, 1, '#8cc4f5');
-  g.fillStyle = '#c85584'; g.beginPath(); g.ellipse(462, 189, 7, 5, 0, 0, 7); g.fill(); g.fillStyle = '#e66a9a'; g.beginPath(); g.ellipse(462, 188, 6, 4, 0, 0, 7); g.fill(); R(459, 186, 3, 1, '#f59cc0');
+  g.fillStyle = '#c85584'; g.beginPath(); g.ellipse(462, 183, 7, 5, 0, 0, 7); g.fill(); g.fillStyle = '#e66a9a'; g.beginPath(); g.ellipse(462, 182, 6, 4, 0, 0, 7); g.fill(); R(459, 180, 3, 1, '#f59cc0');
+
+  // huddle rooms: a table, chairs and a wall screen each
+  for (const hx of [12, 102]) {
+    const tx = hx + 24, ty = 144;
+    for (const cx of [tx + 8, tx + 28]) { R(cx - 4, 136, 8, 6, '#3b4252'); R(cx - 3, 137, 6, 2, '#4b5366'); R(cx - 4, 160, 8, 6, '#3b4252'); R(cx - 3, 163, 6, 2, '#4b5366'); }
+    shadow(tx, ty, 36, 12);
+    R(tx, ty, 36, 12, '#efe9de'); R(tx, ty, 36, 2, '#ffffff'); R(tx, ty + 11, 36, 1, '#c9c0b0');
+    R(tx + 4, ty + 4, 6, 4, '#cfd3dc'); R(tx + 5, ty + 5, 4, 2, hx === 12 ? '#6b8ff0' : '#e0697a'); R(tx + 24, ty + 3, 5, 5, '#f8f8f8'); R(tx + 25, ty + 4, 3, 1, '#999'); R(tx + 16, ty + 5, 2, 3, '#bfe8ff');
+    R(hx + 66, 134, 14, 10, '#2d3140'); R(hx + 67, 135, 12, 7, hx === 12 ? '#3b5a8f' : '#5a3b6f'); R(hx + 68, 136, 6, 1, '#9fd3f5'); R(hx + 68, 138, 9, 1, '#f2b544'); R(hx + 72, 144, 2, 2, '#22252e');
+  }
+  // room walls with door gaps and mats
+  for (const r of ROOMS) {
+    const wallC = '#6b7099', hi = '#9aa0c8', lo = '#474b6e';
+    const seg = (side, a, b) => {
+      if (side === 'top') { R(r.x + a, r.y, b - a, 6, wallC); R(r.x + a, r.y, b - a, 1, hi); R(r.x + a, r.y + 2, b - a, 2, '#a9c9ea'); R(r.x + a, r.y + 5, b - a, 1, lo); R(r.x + a, r.y + 6, b - a, 1, '#00000022'); }
+      if (side === 'bottom') { R(r.x + a, r.y + r.h - 4, b - a, 4, wallC); R(r.x + a, r.y + r.h - 4, b - a, 1, hi); }
+      if (side === 'left') { R(r.x, r.y + a, 4, b - a, wallC); R(r.x + 3, r.y + a, 1, b - a, lo); R(r.x, r.y + a, 1, b - a, hi); }
+      if (side === 'right') { R(r.x + r.w - 4, r.y + a, 4, b - a, wallC); R(r.x + r.w - 4, r.y + a, 1, b - a, hi); R(r.x + r.w - 1, r.y + a, 1, b - a, lo); }
+    };
+    for (const side of ['left', 'right', 'bottom', 'top']) {
+      const len = side === 'top' || side === 'bottom' ? r.w : r.h;
+      const gaps = doorSpans(r, side).sort((p, q) => p[0] - q[0]);
+      let at = 0;
+      for (const [a, b] of gaps) { if (a > at) seg(side, at, a); at = b; }
+      if (at < len) seg(side, at, len);
+      for (const [a, b] of gaps) {
+        if (side === 'top') { R(r.x + a, r.y + 1, b - a, 4, '#c8a46a'); R(r.x + a + 1, r.y + 2, b - a - 2, 2, '#d9b77a'); R(r.x + a - 1, r.y - 3, 1, 9, '#3a3c56'); R(r.x + b, r.y - 3, 1, 9, '#3a3c56'); }
+      }
+    }
+  }
 
   // plants: bush, snake plant, monstera
   for (const [x, y, kind] of plants) {
@@ -609,7 +674,7 @@ function visitorLook(login, bot) {
 function setRepo(repo) {
   if (!repo) return;
   repoName = repo.name || '';
-  labels.find((l) => l.t.startsWith('repo')).t = 'repo · ' + (repoName.split('/')[1] || repoName);
+  const rr = roomById('repo'); if (rr) rr.label = 'repo · ' + (repoName.split('/')[1] || repoName);
   const list = (repo.actors || []).slice(0, boardSeats.length);
   const keep = new Set(list.map((a) => 'gh:' + a.login));
   for (const [id, v] of visitors) if (!keep.has(id) && !v.leaving) { v.leaving = true; v.seat = null; goTo(v, DOOR.x, DOOR.y); }
@@ -645,7 +710,7 @@ function homeSpot() {
 function newPerson(p) {
   const look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple;
   const x = p.x || DOOR.x, y = p.y || DOOR.y;
-  return { id: p.id, name: p.name, look, x, y, tx: x, ty: y, dir: p.dir || 'down', walkT: 0, pose: 'stand', bubble: null, emote: null, pendingVisit: null };
+  return { id: p.id, name: p.name, look, x, y, tx: x, ty: y, dir: p.dir || 'down', walkT: 0, pose: 'stand', bubble: null, emote: null, pendingVisit: null, status: p.status || 'active', room: p.room || '', pingUntil: 0 };
 }
 function reconcilePeople(list) {
   const seen = new Set();
@@ -654,10 +719,12 @@ function reconcilePeople(list) {
     seen.add(p.id);
     const cur = people.get(p.id);
     if (!cur) { people.set(p.id, newPerson(p)); }
-    else { cur.name = p.name; cur.look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple; }
+    else { cur.name = p.name; cur.look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple; cur.status = p.status || 'active'; cur.room = p.room || ''; }
   }
   for (const id of [...people.keys()]) if (!seen.has(id)) people.delete(id);
-  updateCounts();
+  const mine = list.find((p) => p.id === selfId);
+  if (mine) myRoom = mine.room || '';
+  updateCounts(); renderSide();
 }
 function updateOther(p, dt, now) {
   const dx = p.tx - p.x, dy = p.ty - p.y, d = Math.hypot(dx, dy);
@@ -749,7 +816,7 @@ function connect() {
   ws.onopen = () => { retry = 500; if (me) sendJoin(); };
   ws.onclose = () => { $('counts').textContent = 'reconnecting…'; setTimeout(connect, retry); retry = Math.min(retry * 2, 8000); };
 }
-function sendJoin() { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'join', name: me.name, look: me.lookName, x: me.x, y: me.y, key: myKey() })); }
+function sendJoin() { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'join', name: me.name, look: me.lookName, x: me.x, y: me.y, key: myKey(), status: myStatus })); }
 
 let firstHello = true;
 function handle(msg) {
@@ -757,6 +824,7 @@ function handle(msg) {
   switch (msg.type) {
     case 'hello':
       selfId = msg.self; mode = msg.mode || 'live'; policy = msg.policy || 'owner';
+      applyRooms(msg.rooms);
       setOwners(msg.owners || []);
       setRepo(msg.repo);
       if (me) me.id = selfId;
@@ -764,14 +832,18 @@ function handle(msg) {
       $('modeBadge').className = 'pill ' + (mode === 'demo' ? 'demo' : 'live');
       reconcileBots(msg.bots || [], !firstHello);
       reconcilePeople(msg.people || []);
-      resetChat(msg.chat || []);
+      { const t = tabs.get('office'); t.log = (msg.chat || []).slice(); t.unread = 0; renderLog(); }
+      renderSide();
       firstHello = false;
       break;
-    case 'roster': if (msg.owners) setOwners(msg.owners); reconcileBots(msg.bots || [], true); break;
+    case 'roster': if (msg.owners) setOwners(msg.owners); reconcileBots(msg.bots || [], true); renderSide(); break;
     case 'you': myOwner = msg.owner || null; if (selectedId) select(selectedId); updateCounts(); break;
     case 'repo': setRepo(msg.repo); break;
-    case 'people': reconcilePeople(msg.people || []); updateChatWho(); break;
-    case 'chat': if (msg.msg) addChatLine(msg.msg, true); break;
+    case 'people': reconcilePeople(msg.people || []); break;
+    case 'chat': if (msg.msg) onChat(msg.msg); break;
+    case 'room': onRoom(msg); break;
+    case 'wave': onWave(msg); break;
+    case 'chatError': pushLine(activeTab, { sys: true, text: '⚠ ' + (msg.error || 'not sent') }); break;
     case 'pos': {
       if (msg.id === selfId) break;
       const p = people.get(msg.id); if (!p) break;
@@ -938,6 +1010,7 @@ cv.addEventListener('click', (e) => {
     if ((Math.abs(mx - v.x) <= 7 && my >= v.y - 20 && my <= v.y + 2) || (Math.abs(mx - v.x) <= tw && my >= v.y - 31 - lift && my < v.y - 20 - lift)) if (!best || v.y > best.y) best = v;
   }
   if (best) { select(best.id); sfx.blip(); return; }
+  for (const p of people.values()) if (Math.abs(mx - p.x) <= 7 && my >= p.y - 20 && my <= p.y + 2) { flashRow(p.id); p.pingUntil = performance.now() + 1200; sfx.blip(); return; }
   if (me && my > 31) {
     if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off');
     goTo(me, mx, my);
@@ -952,61 +1025,271 @@ addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'w', 'a', 's', 'd'].includes(k)) { keys.add(k); e.preventDefault(); }
   if (k === 'm') setMuted(!muted);
-  if (k === 't' && me) { setChatOpen(true); chatInput.focus({ preventScroll: true }); e.preventDefault(); return; }
+  if (k === 't' && me) { if (!sideOpen()) setSide(true); chatInput.focus({ preventScroll: true }); e.preventDefault(); return; }
   if (k === 'enter' && selectedId && me) { input.focus({ preventScroll: true }); e.preventDefault(); }
   if (EMOTES[k] && me && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'emote', emote: EMOTES[k] }));
 });
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
 
-// ---------- office chat ----------
-const chatLog = $('chatLog'), chatInput = $('chatInput'), chatBox = $('chat');
-let chatOpen = localStorage.getItem('cw.chat') !== 'closed', unread = 0;
+// ---------- side panel: rooms, people, agents, chat ----------
+const STATUS = {
+  active: { c: '#3fdc6a', t: 'Active' },
+  busy: { c: '#ff5c5c', t: 'Busy' },
+  focus: { c: '#a78bfa', t: 'Focus time' },
+  away: { c: '#f2b544', t: 'Away' },
+};
+let myStatus = STATUS[localStorage.getItem('cw.status')] ? localStorage.getItem('cw.status') : 'active';
+let autoAway = false;
 const NAME_COLORS = ['#9fe3a8', '#f2b544', '#8fb4ff', '#ff9eb0', '#c9a6ff', '#7fe0e0', '#ffb27a'];
-function setChatOpen(open) {
-  chatOpen = open; chatBox.hidden = !open; localStorage.setItem('cw.chat', open ? 'open' : 'closed');
-  $('chatBtn').setAttribute('aria-expanded', String(open));
-  if (open) { unread = 0; chatLog.scrollTop = chatLog.scrollHeight; }
-  $('unread').hidden = unread === 0; $('unread').textContent = unread;
+const nameColor = (id) => NAME_COLORS[hash(id) % NAME_COLORS.length];
+const ROOM_ICON = { 'huddle-a': ['🗣️', '#3b5a8f'], 'huddle-b': ['💬', '#7a3b5a'], repo: ['🐙', '#24292f'], lounge: ['🛋️', '#5a52a8'], game: ['🏓', '#2f7a4f'] };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const sideOpen = () => !document.body.classList.contains('sideClosed');
+function setSide(open) {
+  document.body.classList.toggle('sideClosed', !open);
+  localStorage.setItem('cw.side', open ? 'open' : 'closed');
+  fit(); updateUnread();
 }
-function chatTime(ts) { const d = new Date(ts); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
-function addChatLine(m, live) {
-  chatLog.querySelector('.empty')?.remove();
-  const li = document.createElement('li');
-  const who = document.createElement('span'); who.className = 'who';
-  who.textContent = m.from === selfId ? 'you' : m.name;
-  who.style.color = m.from === selfId ? '#ffffff' : NAME_COLORS[hash(m.from) % NAME_COLORS.length];
-  const when = document.createElement('span'); when.className = 'when'; when.textContent = chatTime(m.ts);
-  li.append(who, document.createTextNode(m.text), when);
-  const atBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 30;
-  chatLog.append(li);
-  while (chatLog.children.length > 150) chatLog.firstChild.remove();
-  if (atBottom || m.from === selfId) chatLog.scrollTop = chatLog.scrollHeight;
-  if (!live) return;
-  // speech bubble over the speaker, like talking out loud in the office
-  const p = m.from === selfId ? me : people.get(m.from);
-  if (p) p.bubble = { text: clipText(m.text, 26), until: performance.now() + 5000 };
-  if (m.from !== selfId) {
-    sfx.pop();
-    if (!chatOpen) { unread++; $('unread').hidden = false; $('unread').textContent = unread > 9 ? '9+' : unread; }
+$('sideClose').onclick = () => setSide(false);
+$('sideBtn').onclick = () => setSide(!sideOpen());
+
+function avatar(look, status) {
+  const box = el('span', 'av');
+  if (look) { const c = mk(16, 14); c.getContext('2d').drawImage(sprite(look, 'down', 'stand', 0), 0, 0, 16, 14, 0, 0, 16, 14); box.append(c); }
+  if (status) { const d = el('span', 'sdot'); d.style.background = STATUS[status].c; box.append(d); }
+  return box;
+}
+function actBtn(label, title, fn) { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = (e) => { e.stopPropagation(); fn(); }; return b; }
+const query = () => $('search').value.trim().toLowerCase();
+$('search').addEventListener('input', () => renderSide());
+
+function renderRooms() {
+  const ul = $('roomList'); ul.replaceChildren();
+  for (const r of ROOMS) {
+    const inside = [...people.values()].filter((p) => p.room === r.id);
+    const li = el('li', 'row'); li.title = 'Walk to ' + r.name;
+    const [icon, bg] = ROOM_ICON[r.id] || ['🚪', '#444'];
+    const ic = el('span', 'roomIcon', icon); ic.style.background = bg;
+    const txt = el('div', 'rowText');
+    const name = el('div', 'rowName', r.name);
+    if (myRoom === r.id) { name.append(' '); name.append(el('span', 'here', 'YOU')); }
+    const n = inside.length + (myRoom === r.id && me ? 1 : 0);
+    txt.append(name, el('div', 'rowSub', n ? `${n} inside · own chat` : 'empty · own chat'));
+    const faces = el('div', 'faces');
+    for (const p of inside.slice(0, 4)) { const f = el('span', '', [...p.name][0].toUpperCase()); f.style.background = nameColor(p.id); f.title = p.name; faces.append(f); }
+    li.append(ic, txt, faces);
+    li.onclick = () => walkToRoom(r);
+    ul.append(li);
   }
 }
-function resetChat(list) {
-  chatLog.replaceChildren();
-  if (!list.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'no messages yet. say hi 👋'; chatLog.append(li); }
-  for (const m of list) addChatLine(m, false);
-  chatLog.scrollTop = chatLog.scrollHeight;
+function renderPeople() {
+  const ul = $('peopleList'); ul.replaceChildren();
+  const q = query();
+  if (me && (!q || me.name.toLowerCase().includes(q))) {
+    const li = el('li', 'row');
+    const txt = el('div', 'rowText');
+    txt.append(el('div', 'rowName', me.name + ' (you)'));
+    const sel = el('select'); sel.id = 'statusPick'; sel.title = 'Your status';
+    for (const [k, v] of Object.entries(STATUS)) { const o = el('option', '', v.t); o.value = k; o.selected = k === myStatus; sel.append(o); }
+    sel.onchange = () => setMyStatus(sel.value);
+    sel.onclick = (e) => e.stopPropagation();
+    txt.append(sel);
+    li.append(avatar(me.look, myStatus), txt);
+    ul.append(li);
+  }
+  const others = [...people.values()].filter((p) => !q || p.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+  for (const p of others) {
+    const li = el('li', 'row'); li.dataset.id = p.id; li.title = 'Find ' + p.name;
+    const txt = el('div', 'rowText');
+    const r = roomById(p.room);
+    txt.append(el('div', 'rowName', p.name), el('div', 'rowSub', STATUS[p.status || 'active'].t + (r ? ' · in ' + r.name : '')));
+    const acts = el('div', 'acts');
+    acts.append(actBtn('👋', 'Wave at ' + p.name, () => wave(p)), actBtn('💬', 'Message ' + p.name, () => openDM(p.id, p.name)), actBtn('📍', 'Walk to ' + p.name, () => locate(p, true)));
+    li.append(avatar(p.look, p.status || 'active'), txt, acts);
+    li.onclick = () => locate(p, false);
+    ul.append(li);
+  }
+  if (!me && !others.length) ul.append(el('li', 'empty', 'nobody here yet'));
+  else if (me && !others.length && !q) ul.append(el('li', 'empty', 'just you for now: share the link'));
+  const n = people.size + (me ? 1 : 0);
+  $('peopleCount').textContent = '· ' + n;
 }
-function updateChatWho() { const n = people.size + (me ? 1 : 0); $('chatWho').textContent = '· ' + n + (n === 1 ? ' person' : ' people'); }
+function renderAgents() {
+  const ul = $('agentList'); ul.replaceChildren();
+  const q = query(), now = performance.now();
+  const list = [...agents.values()].filter((a) => !a.leaving && (!q || (a.bot.name + ' ' + a.bot.task + ' ' + (a.bot.owner || '')).toLowerCase().includes(q)));
+  list.sort((a, b) => (a.mode === 'sleep') - (b.mode === 'sleep') || a.bot.name.localeCompare(b.bot.name));
+  for (const a of list) {
+    const li = el('li', 'row'); li.title = a.bot.task;
+    const dot = el('span', 'adot'); dot.style.background = a.look.body;
+    const txt = el('div', 'rowText');
+    txt.append(el('div', 'rowName', a.bot.name), el('div', 'rowSub', goalWord(a, now) + ' · ' + a.bot.task));
+    const own = el('span', 'adot'); own.style.background = ownerColor(a.bot.ownerId); own.title = (a.bot.owner || 'host') + "'s agent";
+    li.append(dot, txt, own);
+    li.onclick = () => { select(a.id); sfx.blip(); };
+    if (a.id === selectedId) li.classList.add('flash');
+    ul.append(li);
+  }
+  if (!list.length) ul.append(el('li', 'empty', q ? 'no matches' : 'no live sessions'));
+  $('agentCount').textContent = '· ' + list.length;
+}
+let sideQueued = false;
+function renderSide() {
+  if (sideQueued) return; sideQueued = true;
+  requestAnimationFrame(() => { sideQueued = false; renderRooms(); renderPeople(); renderAgents(); });
+}
+setInterval(() => { if (sideOpen()) renderAgents(); }, 2000);
+
+// actions
+function walkToRoom(r) {
+  if (!me) return;
+  if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off');
+  const d = r.doors[0], inside = d.side === 'top' ? { x: r.x + d.at + d.w / 2, y: r.y + 16 } : { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+  goTo(me, inside.x, inside.y);
+}
+function locate(p, walk) {
+  p.pingUntil = performance.now() + 2400;
+  if (walk && me) { if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off'); goTo(me, p.x + (me.x < p.x ? -12 : 12), p.y); }
+}
+function wave(p) {
+  if (!me || !ws || ws.readyState !== 1) return;
+  ws.send(JSON.stringify({ type: 'wave', to: p.id }));
+  toast(`👋 you waved at ${p.name}`, [], 2500);
+}
+function setMyStatus(s, auto = false) {
+  if (!STATUS[s]) return;
+  myStatus = s; autoAway = auto;
+  if (!auto) localStorage.setItem('cw.status', s);
+  if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'status', status: s }));
+  renderPeople();
+}
+// away after 5 minutes in another tab, back when you return
+let awayTimer = null;
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(awayTimer);
+  if (document.hidden) awayTimer = setTimeout(() => { if (myStatus === 'active') setMyStatus('away', true); }, 5 * 60 * 1000);
+  else if (autoAway) setMyStatus('active');
+});
+function flashRow(id) {
+  if (!sideOpen()) setSide(true);
+  requestAnimationFrame(() => {
+    const li = $('peopleList').querySelector(`[data-id="${CSS.escape(id)}"]`); if (!li) return;
+    li.scrollIntoView({ block: 'nearest' }); li.classList.add('flash'); setTimeout(() => li.classList.remove('flash'), 1600);
+  });
+}
+
+// toasts
+function toast(text, buttons = [], ms = 8000) {
+  const t = el('div', 'toast'); t.append(el('span', 't', text));
+  for (const [label, fn, ghost] of buttons) { const b = el('button', ghost ? 'ghost' : '', label); b.type = 'button'; b.onclick = () => { fn(); t.remove(); }; t.append(b); }
+  $('toasts').append(t);
+  while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
+  setTimeout(() => t.remove(), ms);
+}
+
+// ---------- chat: office, room and direct-message tabs ----------
+const chatLog = $('chatLog'), chatInput = $('chatInput');
+const tabs = new Map(); // key -> { title, log, unread }
+let activeTab = 'office';
+function ensureTab(key, title) { let t = tabs.get(key); if (!t) { t = { title, log: [], unread: 0 }; tabs.set(key, t); } else if (title) t.title = title; return t; }
+ensureTab('office', 'Office');
+function tabKey(m) { return m.channel === 'office' ? 'office' : m.channel.startsWith('room:') ? 'room' : 'dm:' + (m.from === selfId ? m.to : m.from); }
+function chatTime(ts) { const d = new Date(ts); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function lineEl(m) {
+  const li = el('li', m.sys ? 'sys' : '');
+  if (m.sys) { li.textContent = m.text; return li; }
+  const who = el('span', 'who', m.from === selfId ? 'you' : m.name);
+  who.style.color = m.from === selfId ? '#ffffff' : nameColor(m.from);
+  li.append(who, document.createTextNode(m.text), el('span', 'when', chatTime(m.ts)));
+  return li;
+}
+function renderTabs() {
+  const bar = $('chatTabs'); bar.replaceChildren();
+  for (const [key, t] of tabs) {
+    const b = el('button', 'tab'); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(key === activeTab));
+    b.append((key === 'office' ? '🏢 ' : key === 'room' ? '🚪 ' : '💬 ') + t.title);
+    if (t.unread) b.append(el('span', 'n', t.unread > 9 ? '9+' : String(t.unread)));
+    if (key.startsWith('dm:')) { const x = el('span', 'x', '×'); x.title = 'Close'; x.onclick = (e) => { e.stopPropagation(); tabs.delete(key); if (activeTab === key) activeTab = 'office'; renderTabs(); renderLog(); }; b.append(x); }
+    b.onclick = () => switchTab(key);
+    bar.append(b);
+  }
+  updateUnread();
+}
+function renderLog() {
+  const t = tabs.get(activeTab) || tabs.get('office');
+  chatLog.replaceChildren(...t.log.map(lineEl));
+  if (!t.log.length) chatLog.append(el('li', 'sys', activeTab === 'office' ? 'office chat: everyone sees this. say hi 👋' : activeTab === 'room' ? 'room chat: only people in this room see it' : 'direct message: only the two of you see this'));
+  chatLog.scrollTop = chatLog.scrollHeight;
+  if (!me) { chatInput.disabled = true; chatInput.placeholder = 'join to chat…'; return; }
+  chatInput.disabled = false;
+  chatInput.placeholder = activeTab === 'office' ? 'Message everyone' : activeTab === 'room' ? 'Message ' + t.title : 'Message ' + t.title;
+}
+function switchTab(key) { activeTab = key; const t = tabs.get(key); if (t) t.unread = 0; renderTabs(); renderLog(); if (me) chatInput.focus({ preventScroll: true }); }
+function updateUnread() {
+  const n = [...tabs.values()].reduce((s, t) => s + t.unread, 0);
+  const u = $('unread'); u.hidden = !n || sideOpen(); u.textContent = n > 9 ? '9+' : n;
+}
+function openDM(id, name) { ensureTab('dm:' + id, name); if (!sideOpen()) setSide(true); switchTab('dm:' + id); }
+function pushLine(key, m) {
+  const t = tabs.get(key); if (!t) return;
+  t.log.push(m); if (t.log.length > 150) t.log.shift();
+  if (key === activeTab && sideOpen()) {
+    chatLog.querySelector('.sys:only-child')?.remove();
+    const atBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 40;
+    chatLog.append(lineEl(m));
+    if (atBottom || m.from === selfId) chatLog.scrollTop = chatLog.scrollHeight;
+  } else if (!m.sys && m.from !== selfId) { t.unread++; renderTabs(); }
+}
+function onChat(m) {
+  const key = tabKey(m);
+  if (key === 'room' && m.channel !== 'room:' + myRoom) return;
+  if (key.startsWith('dm:')) {
+    const other = m.from === selfId ? m.to : m.from;
+    const p = people.get(other);
+    if (!tabs.has(key)) { ensureTab(key, m.from === selfId ? (p ? p.name : 'them') : m.name); renderTabs(); }
+    if (m.from !== selfId && (activeTab !== key || !sideOpen())) toast(`💬 ${m.name}: ${clipText(m.text, 40)}`, [['Reply', () => openDM(m.from, m.name)]], 6000);
+  }
+  pushLine(key, m);
+  if (!key.startsWith('dm:')) { // spoken out loud: a bubble over the speaker
+    const p = m.from === selfId ? me : people.get(m.from);
+    if (p) p.bubble = { text: clipText(m.text, 26), until: performance.now() + 5000 };
+  }
+  if (m.from !== selfId && myStatus !== 'focus') sfx.pop();
+}
+function onRoom(msg) {
+  myRoom = msg.room || '';
+  const r = roomById(myRoom);
+  if (r) {
+    const t = ensureTab('room', r.name);
+    t.log = (msg.chat || []).slice(); t.unread = 0;
+    t.log.push({ sys: true, text: `you walked into ${r.name}. only people in here see this chat` });
+    activeTab = 'room';
+    sfx.chime();
+  } else {
+    tabs.delete('room');
+    if (activeTab === 'room') activeTab = 'office';
+  }
+  renderTabs(); renderLog(); renderSide();
+}
+function onWave(msg) {
+  const p = people.get(msg.from);
+  if (myStatus !== 'focus') sfx.chime();
+  toast(`👋 ${msg.name} waved at you`, [['Walk over', () => { const q = people.get(msg.from); if (q) locate(q, true); }], ['Wave back', () => { const q = people.get(msg.from); if (q) wave(q); }, true]]);
+  if (p) p.pingUntil = performance.now() + 2400;
+}
 $('chatForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = chatInput.value.trim();
   if (!text || !me || !ws || ws.readyState !== 1) return;
-  ws.send(JSON.stringify({ type: 'chat', text }));
+  const msg = { type: 'chat', text, channel: 'office' };
+  if (activeTab === 'room') msg.channel = 'room';
+  else if (activeTab.startsWith('dm:')) { msg.channel = 'dm'; msg.to = activeTab.slice(3); }
+  ws.send(JSON.stringify(msg));
   chatInput.value = '';
 });
-$('chatBtn').addEventListener('click', () => { setChatOpen(!chatOpen); if (chatOpen && me) chatInput.focus({ preventScroll: true }); });
-setChatOpen(chatOpen);
+renderTabs(); renderLog();
+setSide(localStorage.getItem('cw.side') ? localStorage.getItem('cw.side') === 'open' : innerWidth > 760);
 
 // ---------- join modal ----------
 let pickedLook = localStorage.getItem('cw.look') || 'hoodie';
@@ -1035,8 +1318,7 @@ function joinAs(name, lookName) {
   const look = PLAYER_LOOKS[lookName] || PLAYER_LOOKS.simple;
   if (!me) { const h = homeSpot(); me = Object.assign(makeMover(h.x, h.y, PLAYER_SPEED), { id: selfId, visit: null, bubble: null, emote: null, pose: 'stand' }); }
   me.name = name; me.look = look; me.lookName = lookName;
-  sendJoin(); updateCounts(); updateChatWho();
-  chatInput.disabled = false; chatInput.placeholder = 'say something to everyone… (Enter)';
+  sendJoin(); updateCounts(); renderSide(); renderLog();
   if (selectedId) select(selectedId);
 }
 $('lookBtn').onclick = openJoin;
@@ -1175,6 +1457,13 @@ function frame(now) {
   ctx.fillRect(444, 228, 12, 3);
 
   for (const l of labels) drawTag(l.x, l.y + 4, l.t, { bg: '#ffffffd0', fg: '#5b5f7a' });
+  for (const r of ROOMS) {
+    const n = (me && myRoom === r.id ? 1 : 0) + [...people.values()].filter((p) => p.room === r.id).length;
+    const t = (r.label || r.name.toLowerCase()) + (n ? ' · ' + n : '');
+    ctx.font = 'bold 7px monospace';
+    const w = ctx.measureText(t).width + 6;
+    drawTag(r.x + 6 + w / 2, r.y + 7, t, n ? { bg: '#2f9e63e8', fg: '#fff' } : { bg: '#ffffffd0', fg: '#5b5f7a' });
+  }
 
   // selection ring + click ring
   const sel = selectedId && agents.get(selectedId);
@@ -1208,6 +1497,14 @@ function frame(now) {
     ctx.globalCompositeOperation = 'source-over';
   } else if (hour >= 16.5 && hour < 17.5) { ctx.fillStyle = 'rgba(255,150,70,0.08)'; ctx.fillRect(0, 31, W, H - 31); }
 
+  // inside a room: the rest of the office fades back a little
+  const inRoom = me && roomById(myRoom);
+  if (inRoom) {
+    ctx.fillStyle = 'rgba(18,18,40,0.32)';
+    const { x, y, w, h } = inRoom;
+    ctx.fillRect(0, 31, W, y - 31); ctx.fillRect(0, y + h, W, H - y - h); ctx.fillRect(0, y, x, h); ctx.fillRect(x + w, y, W - x - w, h);
+  }
+
   // particles
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i]; p.life -= dt; if (p.life <= 0) { particles.splice(i, 1); continue; }
@@ -1233,7 +1530,11 @@ function frame(now) {
       drawTag(x, headY - 1, [...e.gh.login].length > 9 ? [...e.gh.login].slice(0, 8).join('') + '…' : e.gh.login, e.id === selectedId ? { bg: '#f2b544', fg: INK, dot: INK } : { bg: '#24292fe8', dot: '#ffffff' });
     } else {
       const self = e === me;
-      drawTag(x, headY - 1, self ? 'you' : tagText(e.name || 'guest'), { dot: '#3fdc6a', bg: self ? '#1f6f45e8' : '#22232ee0' });
+      drawTag(x, headY - 1, self ? 'you' : tagText(e.name || 'guest'), { dot: STATUS[(self ? myStatus : e.status) || 'active'].c, bg: self ? '#1f6f45e8' : '#22232ee0' });
+      if (e.pingUntil > now) {
+        const t = 1 - (e.pingUntil - now) / 2400, r = 6 + (t * 3 % 1) * 10;
+        ctx.strokeStyle = '#f2b544'; ctx.globalAlpha = 1 - (t * 3 % 1); ctx.beginPath(); ctx.ellipse(x + 0.5, y + 0.5, r, r * 0.45, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
+      }
       if (e.emote && e.emote.until > now) drawEmote(x, headY - 11, e.emote.e, now);
     }
   }
@@ -1248,7 +1549,8 @@ function frame(now) {
 
 // ---------- layout ----------
 function fit() {
-  const s = Math.max(1, Math.min((innerWidth - 16) / W, (innerHeight - 64 - 40) / H));
+  const side = sideOpen() && innerWidth > 760 ? $('side').offsetWidth : 0;
+  const s = Math.max(1, Math.min((innerWidth - side - 16) / W, (innerHeight - 64 - 40) / H));
   cv.style.width = Math.floor(W * s) + 'px'; cv.style.height = Math.floor(H * s) + 'px';
 }
 addEventListener('resize', fit); fit();

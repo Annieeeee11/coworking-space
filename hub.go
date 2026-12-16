@@ -16,26 +16,32 @@ import (
 
 // Person is someone who has the office open in a browser.
 type Person struct {
-	ID   string  `json:"id"`
-	Name string  `json:"name"`
-	Look string  `json:"look"`
-	X    float64 `json:"x"`
-	Y    float64 `json:"y"`
-	Dir  string  `json:"dir"`
+	ID     string  `json:"id"`
+	Name   string  `json:"name"`
+	Look   string  `json:"look"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Dir    string  `json:"dir"`
+	Status string  `json:"status"` // active, busy, focus, away
+	Room   string  `json:"room"`   // room id, "" in the open office
 }
 
-// ChatMessage is one line in the office chat. History lives in memory only.
+// ChatMessage is one chat line. Office and room history live in memory only;
+// direct messages are relayed and never stored.
 type ChatMessage struct {
-	ID   string `json:"id"`
-	From string `json:"from"` // person id
-	Name string `json:"name"`
-	Look string `json:"look"`
-	Text string `json:"text"`
-	TS   int64  `json:"ts"`
+	ID      string `json:"id"`
+	Channel string `json:"channel"` // "office", "room:<id>" or "dm"
+	From    string `json:"from"`    // person id
+	To      string `json:"to,omitempty"`
+	Name    string `json:"name"`
+	Look    string `json:"look"`
+	Text    string `json:"text"`
+	TS      int64  `json:"ts"`
 }
 
-const chatKeep = 100
-const chatMaxRunes = 400
+const chatKeep = 100     // office history
+const roomChatKeep = 50  // per room
+const chatMaxRunes = 400 // per message
 
 // cleanChat trims a chat line to one tidy message, or "" if there is nothing.
 func cleanChat(s string) string {
@@ -53,6 +59,7 @@ func cleanChat(s string) string {
 
 var emotes = map[string]bool{"wave": true, "heart": true, "coffee": true, "party": true}
 var dirs = map[string]bool{"up": true, "down": true, "left": true, "right": true}
+var statuses = map[string]bool{"active": true, "busy": true, "focus": true, "away": true}
 
 // clampPos keeps a reported position on the 480x270 map.
 func clampPos(x, y float64) (float64, float64) {
@@ -72,27 +79,42 @@ type client struct {
 
 // Hub fans events out to every open browser and tracks who is present.
 type Hub struct {
-	mu      sync.Mutex
-	clients map[*client]bool
-	roster  func() []BotView
-	Mode    string // "live" or "demo", shown in the HUD
-	Policy  string
-	owners  func() []Owner
-	resolve func(key string, ip net.IP) (Owner, bool)
-	repo    func() map[string]any
-	chat    []ChatMessage
+	mu       sync.Mutex
+	clients  map[*client]bool
+	roster   func() []BotView
+	Mode     string // "live" or "demo", shown in the HUD
+	Policy   string
+	owners   func() []Owner
+	resolve  func(key string, ip net.IP) (Owner, bool)
+	repo     func() map[string]any
+	chat     []ChatMessage
+	roomChat map[string][]ChatMessage
 }
 
-// addChat stores a message (keeping the last chatKeep) and returns it.
-func (h *Hub) addChat(from Person, text string) ChatMessage {
-	m := ChatMessage{ID: newID(), From: from.ID, Name: from.Name, Look: from.Look, Text: text, TS: time.Now().UnixMilli()}
+func NewHub() *Hub {
+	return &Hub{clients: map[*client]bool{}, roster: func() []BotView { return nil }, Mode: "live", Policy: "owner",
+		owners: func() []Owner { return nil }, resolve: func(string, net.IP) (Owner, bool) { return Owner{}, false },
+		repo: func() map[string]any { return nil }, roomChat: map[string][]ChatMessage{}}
+}
+
+// addChat stores an office or room message and returns it.
+func (h *Hub) addChat(from Person, channel, text string) ChatMessage {
+	m := ChatMessage{ID: newID(), Channel: channel, From: from.ID, Name: from.Name, Look: from.Look, Text: text, TS: time.Now().UnixMilli()}
 	h.mu.Lock()
-	h.chat = append(h.chat, m)
-	if len(h.chat) > chatKeep {
-		h.chat = append([]ChatMessage(nil), h.chat[len(h.chat)-chatKeep:]...)
+	defer h.mu.Unlock()
+	if channel == "office" {
+		h.chat = keepLast(append(h.chat, m), chatKeep)
+	} else {
+		h.roomChat[channel] = keepLast(append(h.roomChat[channel], m), roomChatKeep)
 	}
-	h.mu.Unlock()
 	return m
+}
+
+func keepLast(s []ChatMessage, n int) []ChatMessage {
+	if len(s) > n {
+		return append([]ChatMessage(nil), s[len(s)-n:]...)
+	}
+	return s
 }
 
 func (h *Hub) ChatHistory() []ChatMessage {
@@ -101,13 +123,16 @@ func (h *Hub) ChatHistory() []ChatMessage {
 	return append([]ChatMessage{}, h.chat...)
 }
 
-func NewHub() *Hub {
-	return &Hub{clients: map[*client]bool{}, roster: func() []BotView { return nil }, Mode: "live", Policy: "owner",
-		owners: func() []Owner { return nil }, resolve: func(string, net.IP) (Owner, bool) { return Owner{}, false },
-		repo: func() map[string]any { return nil }}
+func (h *Hub) RoomHistory(room string) []ChatMessage {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]ChatMessage{}, h.roomChat["room:"+room]...)
 }
 
-func (h *Hub) Broadcast(v any) {
+func (h *Hub) Broadcast(v any) { h.sendWhere(func(*client) bool { return true }, v) }
+
+// sendWhere sends v to every client for which pick returns true.
+func (h *Hub) sendWhere(pick func(*client) bool, v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return
@@ -115,12 +140,16 @@ func (h *Hub) Broadcast(v any) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
-		select {
-		case c.send <- b:
-		default: // slow client; drop rather than block everyone
+		if pick(c) {
+			select {
+			case c.send <- b:
+			default: // slow client; drop rather than block everyone
+			}
 		}
 	}
 }
+
+func (h *Hub) sendTo(c *client, v any) { h.sendWhere(func(x *client) bool { return x == c }, v) }
 
 func (h *Hub) People() []Person {
 	h.mu.Lock()
@@ -141,31 +170,57 @@ func (h *Hub) peopleLocked() []Person {
 
 // PersonName returns the joined name for a person id, or "".
 func (h *Hub) PersonName(id string) string {
+	_, p, ok := h.findPerson(id)
+	if !ok {
+		return ""
+	}
+	return p.Name
+}
+
+// findPerson returns the joined client with this person id.
+func (h *Hub) findPerson(id string) (*client, Person, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
 		if c.joined && c.person.ID == id {
-			return c.person.Name
+			return c, c.person, true
 		}
 	}
-	return ""
+	return nil, Person{}, false
 }
 
 var upgrader = websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 4096}
+
+// rateLimit allows n events per window; it remembers recent times in *ts.
+func rateLimit(ts *[]time.Time, n int, window time.Duration) bool {
+	now := time.Now()
+	recent := (*ts)[:0]
+	for _, t := range *ts {
+		if now.Sub(t) < window {
+			recent = append(recent, t)
+		}
+	}
+	*ts = recent
+	if len(recent) >= n {
+		return false
+	}
+	*ts = append(*ts, now)
+	return true
+}
 
 func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
-	c := &client{send: make(chan []byte, 128), person: Person{ID: newID()}}
+	c := &client{send: make(chan []byte, 128), person: Person{ID: newID(), Status: "active"}}
 	h.mu.Lock()
 	h.clients[c] = true
 	h.mu.Unlock()
 
 	ip := remoteIP(r)
 	hello, _ := json.Marshal(map[string]any{"type": "hello", "self": c.person.ID, "mode": h.Mode, "policy": h.Policy,
-		"bots": h.roster(), "owners": h.owners(), "people": h.People(), "repo": h.repo(), "chat": h.ChatHistory()})
+		"bots": h.roster(), "owners": h.owners(), "people": h.People(), "repo": h.repo(), "chat": h.ChatHistory(), "rooms": Rooms})
 	c.send <- hello
 
 	done := make(chan struct{})
@@ -192,27 +247,48 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	// enterRoom records which room the person stands in, and on a change
+	// gives them that room's chat history and tells everyone.
+	enterRoom := func(x, y float64) {
+		room := RoomAt(x, y)
+		h.mu.Lock()
+		changed := c.person.Room != room
+		c.person.Room = room
+		h.mu.Unlock()
+		if !changed {
+			return
+		}
+		h.sendTo(c, map[string]any{"type": "room", "room": room, "chat": h.RoomHistory(room)})
+		h.Broadcast(map[string]any{"type": "people", "people": h.People()})
+	}
+
 	conn.SetReadLimit(4096)
 	var lastMove, lastEmote time.Time
-	var chatTimes []time.Time // for a 5 messages / 5 seconds limit
+	var chatTimes, waveTimes []time.Time
 	for {
 		var msg struct {
-			Type  string  `json:"type"`
-			Name  string  `json:"name"`
-			Look  string  `json:"look"`
-			X     float64 `json:"x"`
-			Y     float64 `json:"y"`
-			Dir   string  `json:"dir"`
-			Emote string  `json:"emote"`
-			Key   string  `json:"key"`
-			Text  string  `json:"text"`
+			Type    string  `json:"type"`
+			Name    string  `json:"name"`
+			Look    string  `json:"look"`
+			X       float64 `json:"x"`
+			Y       float64 `json:"y"`
+			Dir     string  `json:"dir"`
+			Emote   string  `json:"emote"`
+			Key     string  `json:"key"`
+			Text    string  `json:"text"`
+			Channel string  `json:"channel"`
+			To      string  `json:"to"`
+			Status  string  `json:"status"`
 		}
 		if err := conn.ReadJSON(&msg); err != nil {
 			break
 		}
+		if msg.Type != "join" && !c.joined {
+			continue
+		}
 		switch msg.Type {
 		case "move":
-			if !c.joined || time.Since(lastMove) < 40*time.Millisecond {
+			if time.Since(lastMove) < 40*time.Millisecond {
 				continue
 			}
 			lastMove = time.Now()
@@ -225,38 +301,64 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			c.person.X, c.person.Y, c.person.Dir = x, y, dir
 			h.mu.Unlock()
 			h.Broadcast(map[string]any{"type": "pos", "id": c.person.ID, "x": x, "y": y, "dir": dir})
-			continue
+			enterRoom(x, y)
+
 		case "chat":
 			text := cleanChat(msg.Text)
-			if !c.joined || text == "" {
+			if text == "" || !rateLimit(&chatTimes, 5, 5*time.Second) {
 				continue
 			}
-			now := time.Now()
-			recent := chatTimes[:0]
-			for _, t := range chatTimes {
-				if now.Sub(t) < 5*time.Second {
-					recent = append(recent, t)
-				}
-			}
-			chatTimes = recent
-			if len(chatTimes) >= 5 {
-				continue // too fast; drop
-			}
-			chatTimes = append(chatTimes, now)
 			h.mu.Lock()
 			from := c.person
 			h.mu.Unlock()
-			h.Broadcast(map[string]any{"type": "chat", "msg": h.addChat(from, text)})
-			continue
+			switch msg.Channel {
+			case "dm":
+				target, to, ok := h.findPerson(msg.To)
+				if !ok || to.ID == from.ID {
+					h.sendTo(c, map[string]any{"type": "chatError", "to": msg.To, "error": "they're not in the office"})
+					continue
+				}
+				m := ChatMessage{ID: newID(), Channel: "dm", From: from.ID, To: to.ID, Name: from.Name, Look: from.Look, Text: text, TS: time.Now().UnixMilli()}
+				h.sendWhere(func(x *client) bool { return x == c || x == target }, map[string]any{"type": "chat", "msg": m})
+			case "room":
+				if from.Room == "" {
+					h.sendTo(c, map[string]any{"type": "chatError", "error": "walk into a room to use its chat"})
+					continue
+				}
+				m := h.addChat(from, "room:"+from.Room, text)
+				h.sendWhere(func(x *client) bool { return x.joined && x.person.Room == from.Room }, map[string]any{"type": "chat", "msg": m})
+			default:
+				h.Broadcast(map[string]any{"type": "chat", "msg": h.addChat(from, "office", text)})
+			}
+
+		case "status":
+			if !statuses[msg.Status] {
+				continue
+			}
+			h.mu.Lock()
+			c.person.Status = msg.Status
+			h.mu.Unlock()
+			h.Broadcast(map[string]any{"type": "people", "people": h.People()})
+
+		case "wave":
+			target, to, ok := h.findPerson(msg.To)
+			if !ok || target == c || !rateLimit(&waveTimes, 1, 1500*time.Millisecond) {
+				continue
+			}
+			h.mu.Lock()
+			from := c.person
+			h.mu.Unlock()
+			h.sendTo(target, map[string]any{"type": "wave", "from": from.ID, "name": from.Name})
+			h.Broadcast(map[string]any{"type": "emote", "id": from.ID, "emote": "wave", "to": to.ID})
+
 		case "emote":
-			if !c.joined || !emotes[msg.Emote] || time.Since(lastEmote) < 500*time.Millisecond {
+			if !emotes[msg.Emote] || time.Since(lastEmote) < 500*time.Millisecond {
 				continue
 			}
 			lastEmote = time.Now()
 			h.Broadcast(map[string]any{"type": "emote", "id": c.person.ID, "emote": msg.Emote})
-			continue
-		}
-		if msg.Type == "join" {
+
+		case "join":
 			name := clipRunes(strings.Join(strings.Fields(msg.Name), " "), 20)
 			if name == "" {
 				name = "guest"
@@ -272,18 +374,17 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			h.mu.Lock()
 			c.person.Name, c.person.Look, c.joined = name, look, true
 			c.person.X, c.person.Y, c.person.Dir = x, y, "down"
+			if statuses[msg.Status] {
+				c.person.Status = msg.Status
+			}
 			h.mu.Unlock()
 			h.Broadcast(map[string]any{"type": "people", "people": h.People()})
 			you := map[string]any{"type": "you"}
 			if o, ok := h.resolve(strings.TrimSpace(msg.Key), ip); ok {
 				you["owner"] = o
 			}
-			if b, err := json.Marshal(you); err == nil {
-				select {
-				case c.send <- b:
-				default:
-				}
-			}
+			h.sendTo(c, you)
+			enterRoom(x, y)
 		}
 	}
 	close(done)

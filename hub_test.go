@@ -1,0 +1,180 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+type wsPeer struct {
+	t    *testing.T
+	conn *websocket.Conn
+	self string
+	in   chan map[string]any
+}
+
+func dialHub(t *testing.T, url string) *wsPeer {
+	t.Helper()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(url, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	p := &wsPeer{t: t, conn: conn, in: make(chan map[string]any, 256)}
+	go func() { // a read timeout would break the conn, so read in the background
+		for {
+			var m map[string]any
+			if conn.ReadJSON(&m) != nil {
+				close(p.in)
+				return
+			}
+			p.in <- m
+		}
+	}()
+	hello := p.until("hello")
+	p.self, _ = hello["self"].(string)
+	if rooms, _ := hello["rooms"].([]any); len(rooms) != len(Rooms) {
+		t.Fatalf("hello rooms = %v", hello["rooms"])
+	}
+	return p
+}
+
+func (p *wsPeer) send(v map[string]any) {
+	p.t.Helper()
+	if err := p.conn.WriteJSON(v); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// match waits (2s) for a message of type typ that ok accepts.
+func (p *wsPeer) match(typ string, ok func(map[string]any) bool) map[string]any {
+	p.t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case m, open := <-p.in:
+			if !open {
+				p.t.Fatalf("closed while waiting for %s", typ)
+			}
+			if m["type"] == typ && (ok == nil || ok(m)) {
+				return m
+			}
+		case <-deadline:
+			p.t.Fatalf("timed out waiting for %s", typ)
+		}
+	}
+}
+
+func (p *wsPeer) until(typ string) map[string]any { p.t.Helper(); return p.match(typ, nil) }
+
+// chats collects chat texts that arrive within d.
+func (p *wsPeer) chats(d time.Duration) []string {
+	var out []string
+	deadline := time.After(d)
+	for {
+		select {
+		case m := <-p.in:
+			if m["type"] == "chat" {
+				msg := m["msg"].(map[string]any)
+				out = append(out, msg["channel"].(string)+":"+msg["text"].(string))
+			}
+		case <-deadline:
+			return out
+		}
+	}
+}
+
+// peopleState waits for a people list where want(name→"room/status") holds.
+func (p *wsPeer) peopleState(want func(map[string]string) bool) map[string]string {
+	p.t.Helper()
+	var last map[string]string
+	p.match("people", func(m map[string]any) bool {
+		last = map[string]string{}
+		for _, x := range m["people"].([]any) {
+			q := x.(map[string]any)
+			last[q["name"].(string)] = q["room"].(string) + "/" + q["status"].(string)
+		}
+		return want(last)
+	})
+	return last
+}
+
+func TestRoomAt(t *testing.T) {
+	for _, c := range []struct {
+		x, y float64
+		want string
+	}{{40, 150, "huddle-a"}, {140, 150, "huddle-b"}, {100, 220, "repo"}, {260, 220, "lounge"}, {400, 240, "game"}, {241, 108, ""}, {12, 150, ""}} {
+		if got := RoomAt(c.x, c.y); got != c.want {
+			t.Errorf("RoomAt(%v,%v) = %q, want %q", c.x, c.y, got, c.want)
+		}
+	}
+}
+
+func TestHubRoomsChatWaveStatus(t *testing.T) {
+	h := NewHub()
+	srv := httptest.NewServer(httptestHandler(h))
+	defer srv.Close()
+
+	a, b, c := dialHub(t, srv.URL), dialHub(t, srv.URL), dialHub(t, srv.URL)
+	a.send(map[string]any{"type": "join", "name": "ana", "look": "cat", "x": 40, "y": 150, "status": "focus"}) // starts in Huddle A
+	if r := a.until("room"); r["room"] != "huddle-a" {
+		t.Fatalf("ana's room = %v", r["room"])
+	}
+	b.send(map[string]any{"type": "join", "name": "ben", "x": 241, "y": 108})
+	c.send(map[string]any{"type": "join", "name": "cy", "x": 241, "y": 108})
+	time.Sleep(100 * time.Millisecond)
+
+	// ben walks into Huddle A and gets its (empty) history
+	b.send(map[string]any{"type": "move", "x": 60, "y": 150, "dir": "up"})
+	if r := b.until("room"); r["room"] != "huddle-a" {
+		t.Fatalf("ben's room = %v", r["room"])
+	}
+	c.peopleState(func(m map[string]string) bool {
+		return m["ana"] == "huddle-a/focus" && m["ben"] == "huddle-a/active" && m["cy"] == "/active"
+	})
+
+	a.send(map[string]any{"type": "chat", "channel": "room", "text": "standup in here"})
+	a.send(map[string]any{"type": "chat", "channel": "dm", "to": c.self, "text": "psst cy"})
+	a.send(map[string]any{"type": "chat", "text": "hi office"})
+	if got := strings.Join(b.chats(300*time.Millisecond), "|"); got != "room:huddle-a:standup in here|office:hi office" {
+		t.Errorf("ben got %q", got)
+	}
+	if got := strings.Join(c.chats(300*time.Millisecond), "|"); got != "dm:psst cy|office:hi office" {
+		t.Errorf("cy got %q", got)
+	}
+
+	// cy can't use a room chat outside a room
+	c.send(map[string]any{"type": "chat", "channel": "room", "text": "hello?"})
+	if e := c.until("chatError"); !strings.Contains(e["error"].(string), "room") {
+		t.Errorf("error = %v", e)
+	}
+
+	// a late joiner to the room gets its history
+	c.send(map[string]any{"type": "move", "x": 50, "y": 160, "dir": "up"})
+	r := c.until("room")
+	hist, _ := json.Marshal(r["chat"])
+	if !strings.Contains(string(hist), "standup in here") {
+		t.Errorf("room history = %s", hist)
+	}
+
+	// waves go to one person; everyone sees the wave emote
+	b.send(map[string]any{"type": "wave", "to": a.self})
+	if w := a.until("wave"); w["name"] != "ben" || w["from"] != b.self {
+		t.Errorf("wave = %v", w)
+	}
+	if e := c.until("emote"); e["id"] != b.self || e["emote"] != "wave" {
+		t.Errorf("emote = %v", e)
+	}
+
+	// status changes reach everyone; junk statuses are ignored
+	b.send(map[string]any{"type": "status", "status": "nonsense"})
+	b.send(map[string]any{"type": "status", "status": "away"})
+	c.peopleState(func(m map[string]string) bool { return m["ben"] == "huddle-a/away" })
+}
+
+func httptestHandler(h *Hub) http.Handler { return http.HandlerFunc(h.ServeWS) }

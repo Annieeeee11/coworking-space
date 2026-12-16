@@ -159,7 +159,7 @@ func TestCleanChat(t *testing.T) {
 	}
 	h := NewHub()
 	for i := 0; i < chatKeep+20; i++ {
-		h.addChat(Person{ID: "p", Name: "vaanya"}, "m")
+		h.addChat(Person{ID: "p", Name: "vaanya"}, "office", "m")
 	}
 	if n := len(h.ChatHistory()); n != chatKeep {
 		t.Errorf("history %d", n)

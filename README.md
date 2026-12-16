@@ -17,9 +17,22 @@ A tiny live pixel office for [agent-orchestrator](https://github.com/Orchestrato
 - **Repo corner:** the boardroom shows the latest people active on the GitHub repo
   (default `OrchestratorInc/agent-orchestrator`) as visitors at the table, each with
   their last action ("merged PR #9722"). Click one for the details and a link.
-- **Office chat** (bottom left, `T` to type): one shared room for everyone in the
-  office. Messages also pop up as speech bubbles over the speaker. The last 100 are kept
-  in memory for people who join later, and nothing is written to disk.
+- **Side panel** (left, `☰` to show or hide): rooms with who's inside, people with
+  their status, and every agent with what it's doing. Search filters people and agents.
+- **Meeting rooms:** Huddle A, Huddle B, Repo corner, Lounge and Game room are walled
+  rooms with doors. Walk in (or click a room in the panel) and you get that room's own
+  chat. Only people inside see it, and anyone walking in later sees its recent history.
+  The rest of the office fades back while you're inside.
+- **Chat tabs:** 🏢 Office (everyone), 🚪 the room you're in, and 💬 direct messages.
+  `T` jumps to the chat. Office and room messages also pop up as speech bubbles over the
+  speaker. Office keeps the last 100 messages and each room the last 50, in memory only.
+  Direct messages are relayed and never stored.
+- **Status:** Active, Busy, Focus time or Away, shown as the dot on your nametag and in
+  the panel. Focus time mutes chat and wave sounds. You go Away automatically after 5
+  minutes in another tab, and back to Active when you return.
+- **Wave and find:** hover a person in the panel for 👋 wave (they get a "Walk over /
+  Wave back" pop-up), 💬 message, or 📍 walk to them. Clicking a person on the map finds
+  them in the panel.
 - The badge at the top says **LIVE · your AO** or **DEMO · fake agents**.
 
 - **Working** (session active or new messages): walks to their desk and types. Tool calls
@@ -175,7 +188,8 @@ main.go      flags, routes
 store.go     read-only queries on ao.db
 watcher.go   poll + fsnotify, cursors, roster diff
 coalesce.go  250ms burst coalescing
-hub.go       websocket fan-out + shared presence (positions, emotes)
+hub.go       websocket fan-out: presence, chat (office, rooms, DMs), status, waves
+rooms.go     meeting room geometry (the browser builds walls from it)
 office.go    merges teammates' agents, owner keys, prompt routing, /reporter
 reporter.go  --join mode: stream your agents to someone else's office
 github.go    repo corner: GitHub events → visitors
