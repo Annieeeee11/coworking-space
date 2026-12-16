@@ -19,6 +19,7 @@ import { AgentCard } from "./AgentCard";
 import { Toasts } from "./Toasts";
 import { JoinDialog } from "./JoinDialog";
 import { HelpDialog } from "./HelpDialog";
+import { AgentsIntro } from "./AgentsIntro";
 import { SettingsDialog } from "./SettingsDialog";
 import { CommandPalette } from "./CommandPalette";
 import { Button } from "./ui";
@@ -118,6 +119,7 @@ export function Office() {
         <MediaDock />
       </main>
       <JoinDialog />
+      <AgentsIntro />
       <HelpDialog />
       <SettingsDialog />
       <CommandPalette />

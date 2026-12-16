@@ -37,6 +37,42 @@ function updateCamera(dt) {
   else { const k = 1 - Math.exp(-dt * 6); camX += (gx - camX) * k; camY += (gy - camY) * k; }
 }
 const toWorld = (e) => { const r = cv.getBoundingClientRect(); return { x: Math.round(camX) + (e.clientX - r.left) * cv.width / r.width, y: Math.round(camY) + (e.clientY - r.top) * cv.height / r.height }; };
+
+// Trackpad and wheel: pinch (or ctrl + wheel) zooms around the pointer, two-finger
+// scroll (or the wheel) looks around the map. Your character stays put; walking,
+// clicking the floor or Find me brings the camera back to you.
+function lookAt(cx, cy) { // move the camera's centre there, at once
+  const x = Math.max(viewW / 2, Math.min(W - viewW / 2, cx)), y = Math.max(viewH / 2, Math.min(H - viewH / 2, cy));
+  panTarget = { x, y }; camX = x - viewW / 2; camY = y - viewH / 2; camReady = true;
+}
+function zoomAt(d, e) { // zoom one step, keeping the spot under the pointer still
+  const r = cv.getBoundingClientRect(), at = toWorld(e), old = zoomIdx;
+  const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+  setZoom(d);
+  if (zoomIdx !== old) lookAt(at.x + (0.5 - fx) * viewW, at.y + (0.5 - fy) * viewH);
+}
+let pinch = 0, gesture = 1;
+listen(cv, 'wheel', (e) => {
+  e.preventDefault(); // no page zoom or scroll over the map
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewH : 1; // lines or pages, from some mice
+  if (e.ctrlKey) { // macOS sends a trackpad pinch as ctrl + wheel
+    if (Math.sign(e.deltaY) !== Math.sign(pinch)) pinch = 0;
+    pinch += e.deltaY * unit;
+    if (Math.abs(pinch) >= 24) { zoomAt(pinch < 0 ? 1 : -1, e); pinch = 0; }
+    return;
+  }
+  const r = cv.getBoundingClientRect(), s = cv.width / r.width;
+  let dx = e.deltaX * unit * s, dy = e.deltaY * unit * s;
+  if (e.shiftKey && !dx) { dx = dy; dy = 0; } // shift + wheel scrolls sideways
+  lookAt(camX + viewW / 2 + dx, camY + viewH / 2 + dy);
+}, { passive: false });
+// Safari sends a pinch as gesture events instead
+listen(cv, 'gesturestart', (e) => { e.preventDefault(); gesture = 1; });
+listen(cv, 'gesturechange', (e) => {
+  e.preventDefault();
+  if (e.scale / gesture > 1.2) { zoomAt(1, e); gesture = e.scale; }
+  else if (e.scale / gesture < 0.83) { zoomAt(-1, e); gesture = e.scale; }
+});
 const INK = '#2a2233';
 const SLEEP_MS = 15 * 60 * 1000;
 const DOOR = { x: 266, y: 36 };

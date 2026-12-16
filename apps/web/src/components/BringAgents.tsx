@@ -33,9 +33,12 @@ function guessPlatform(): Platform {
 const shellName = (name: string) => name.replace(/["`$\\!]/g, "").trim() || "your-name";
 
 // How a teammate brings the AI agents on their own computer into this office:
-// get the app once, then one command streams their agents in.
-export function BringAgents({ name, defaultOpen = false, className }: { name: string; defaultOpen?: boolean; className?: string }) {
-  const [open, setOpen] = useState(defaultOpen);
+// get the app once, then one command streams their agents in. With `open` it's
+// just the steps (for a dialog that has its own title); otherwise a card that
+// folds open.
+export function BringAgents({ name, open: always = false, defaultOpen = false, className }: { name: string; open?: boolean; defaultOpen?: boolean; className?: string }) {
+  const [unfolded, setOpen] = useState(defaultOpen);
+  const open = always || unfolded;
   const [picked, setPicked] = useState<Platform | null>(null);
   const admin = useOffice((s) => s.admin);
   const office = useSyncExternalStore(noop, () => window.location.origin, () => "");
@@ -51,17 +54,19 @@ export function BringAgents({ name, defaultOpen = false, className }: { name: st
   const join = `${windows ? ".\\coworking-space.exe" : "./coworking-space"} --join ${office} --join-token <JOIN_TOKEN> --name "${shellName(name)}"`;
 
   return (
-    <div className={clsx("rounded-2xl border border-accent/35 bg-accent/[0.07]", className)}>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-3 p-3 text-left">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent text-white">
-          <Bot size={18} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[13.5px] font-semibold">Bring your AI agents</span>
-          <span className="block text-[12px] text-dim">One command and the agents on your computer walk in with you.</span>
-        </span>
-        <ChevronDown size={16} className={clsx("shrink-0 text-dim transition", open && "rotate-180")} />
-      </button>
+    <div className={clsx("rounded-2xl border border-accent/35 bg-accent/[0.07]", always && "pt-3", className)}>
+      {!always && (
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-3 p-3 text-left">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent text-white">
+            <Bot size={18} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[13.5px] font-semibold">Bring your AI agents</span>
+            <span className="block text-[12px] text-dim">One command and the agents on your computer walk in with you.</span>
+          </span>
+          <ChevronDown size={16} className={clsx("shrink-0 text-dim transition", open && "rotate-180")} />
+        </button>
+      )}
       {open && (
         <ol className="space-y-3 px-3 pb-3 text-[12.5px]">
           <Step n={1} title="Run your agents with Agent Orchestrator">

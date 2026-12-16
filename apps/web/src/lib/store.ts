@@ -64,6 +64,7 @@ interface State {
   toasts: Toast[];
   joinOpen: boolean;
   helpOpen: boolean;
+  agentsIntro: boolean; // the "Bring your AI agents" pop-up after entering
   flashId: string | null;
   prompt: { text: string; err: boolean } | null;
   composerFocus: number; // bump to focus the chat composer
@@ -152,6 +153,7 @@ export const useOffice = create<State>(() => ({
   toasts: [],
   joinOpen: false,
   helpOpen: false,
+  agentsIntro: false,
   flashId: null,
   prompt: null,
   composerFocus: 0,
@@ -596,8 +598,28 @@ function decideJoin() {
   if (!joinWanted || !s.auth.loaded || !s.game) return;
   joinWanted = false;
   const a = s.auth.account;
-  if (a && a.name && a.look) s.game.join(a.name, a.look);
-  else set({ joinOpen: true });
+  if (a && a.name && a.look) {
+    s.game.join(a.name, a.look);
+    afterFirstEnter(false);
+  } else set({ joinOpen: true });
+}
+
+/**
+ * The first time this browser enters: show how to bring your AI agents in,
+ * then (if asked) the help. Each is shown once per browser.
+ */
+export function afterFirstEnter(help: boolean) {
+  if (!localStorage.getItem("cw.agentsIntro")) {
+    localStorage.setItem("cw.agentsIntro", "1");
+    set({ agentsIntro: true });
+  } else if (help) showHelpOnce();
+}
+
+/** Opens the help the first time only. */
+export function showHelpOnce() {
+  if (localStorage.getItem("cw.helped")) return;
+  localStorage.setItem("cw.helped", "1");
+  set({ helpOpen: true });
 }
 
 export async function loadAccount(backend = "") {

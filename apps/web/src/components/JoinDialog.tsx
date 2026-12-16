@@ -2,9 +2,8 @@
 
 import clsx from "clsx";
 import { useEffect, useRef, useState } from "react";
-import { signInURL, signOut, useOffice } from "@/lib/store";
+import { afterFirstEnter, signInURL, signOut, useOffice } from "@/lib/store";
 import { Button, GithubMark } from "./ui";
-import { BringAgents } from "./BringAgents";
 import { AvatarMaker, startCode } from "./AvatarMaker";
 import { parseLook } from "@/engine/looks";
 
@@ -39,10 +38,7 @@ function JoinForm() {
     // the server saves it to the account; keep our copy in step
     useOffice.setState((s) => ({ joinOpen: false, auth: s.auth.account ? { ...s.auth, account: { ...s.auth.account, name: n, look } } : s.auth }));
     input.current?.blur();
-    if (firstTime && !localStorage.getItem("cw.helped")) {
-      localStorage.setItem("cw.helped", "1");
-      useOffice.setState({ helpOpen: true });
-    }
+    if (firstTime) afterFirstEnter(true);
   };
 
   return (
@@ -61,7 +57,7 @@ function JoinForm() {
           {firstTime ? "Pick a name and a look, then walk around, chat, and check on the agents at work." : "Everyone in the office sees the change right away."}
         </p>
 
-        {auth.enabled && <AccountRow />}
+        <AccountRow enabled={auth.enabled} />
 
         <label className="mt-5 block text-[12px] font-semibold text-dim">Name</label>
         <input
@@ -117,8 +113,6 @@ function JoinForm() {
           </div>
         )}
 
-        {firstTime && <BringAgents name={name} className="mt-5" />}
-
         <div className="mt-6 flex gap-2">
           {!firstTime && (
             <Button variant="ghost" className="h-11 flex-1" onClick={() => useOffice.setState({ joinOpen: false })}>
@@ -134,9 +128,10 @@ function JoinForm() {
   );
 }
 
-// Signed in: who you are, and sign out. Signed out: sign in to keep your
-// name, look and desk on every device.
-function AccountRow() {
+// Signed in: who you are, and sign out. Signed out: sign in with GitHub to
+// keep your name, look and desk on every device, or carry on as a guest. When
+// the office has no GitHub app set up, the button shows but says so.
+function AccountRow({ enabled }: { enabled: boolean }) {
   const acct = useOffice((s) => s.auth.account);
   if (acct)
     return (
@@ -152,13 +147,28 @@ function AccountRow() {
         </button>
       </div>
     );
+  const button = "mt-4 flex h-11 items-center justify-center gap-2 rounded-xl text-[13.5px] font-semibold transition";
   return (
-    <a
-      href={signInURL()}
-      className="mt-4 flex h-11 items-center justify-center gap-2 rounded-xl border border-line bg-raised text-[13.5px] font-semibold transition hover:bg-hover"
-    >
-      <GithubMark />
-      Sign in with GitHub to save your profile
-    </a>
+    <>
+      {enabled ? (
+        <a href={signInURL()} className={clsx(button, "bg-fg text-base hover:opacity-90")}>
+          <GithubMark />
+          Sign in with GitHub
+        </a>
+      ) : (
+        <button type="button" disabled aria-describedby="signin-off" className={clsx(button, "w-full cursor-not-allowed border border-line bg-raised text-faint")}>
+          <GithubMark />
+          Sign in with GitHub
+        </button>
+      )}
+      <p id="signin-off" className="mt-1.5 text-center text-[12px] text-faint">
+        {enabled ? "Keeps your name, look and desk on every device." : "GitHub sign-in isn't set up on this office yet. An admin can turn it on."}
+      </p>
+      <div className="mt-4 flex items-center gap-3 text-[12px] font-semibold text-faint">
+        <span className="h-px flex-1 bg-line" />
+        or continue as a guest
+        <span className="h-px flex-1 bg-line" />
+      </div>
+    </>
   );
 }
