@@ -2,9 +2,9 @@
 
 import clsx from "clsx";
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronUp, LogOut, Mic, MicOff, Smile, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
+import { Check, ChevronUp, LogOut, Mic, MicOff, MonitorUp, Smile, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { STATUS, useOffice } from "@/lib/store";
-import { devices, listDevices, pickDevice, setCam, setMic } from "@/lib/rtc";
+import { devices, listDevices, pickDevice, setCam, setMic, setScreen } from "@/lib/rtc";
 import { Avatar } from "./ui";
 import { StatusMenu } from "./StatusMenu";
 
@@ -22,6 +22,7 @@ export function MediaDock() {
   const mic = useOffice((s) => s.mic);
   const cam = useOffice((s) => s.cam);
   const muted = useOffice((s) => s.muted);
+  const screen = useOffice((s) => s.screen);
   const [menu, setMenu] = useState<null | "status" | "mic" | "cam" | "emoji">(null);
   const toggle = (m: typeof menu) => setMenu((x) => (x === m ? null : m));
 
@@ -62,6 +63,19 @@ export function MediaDock() {
           icon={cam ? <Video size={19} /> : <VideoOff size={19} />}
         />
         {menu === "cam" && <DeviceMenu kind="videoinput" onClose={() => setMenu(null)} />}
+        <button
+          disabled={!me}
+          onClick={() => setScreen(!screen)}
+          title={screen ? "Stop sharing your screen" : "Share your screen with people nearby"}
+          aria-label={screen ? "Stop sharing your screen" : "Share your screen"}
+          aria-pressed={screen}
+          className={clsx(
+            "grid size-10 place-items-center rounded-xl transition disabled:opacity-40 max-[520px]:hidden",
+            screen ? "bg-accent text-white hover:bg-accent-strong" : "text-dim hover:bg-hover hover:text-fg",
+          )}
+        >
+          <MonitorUp size={19} />
+        </button>
 
         <button
           disabled={!me}

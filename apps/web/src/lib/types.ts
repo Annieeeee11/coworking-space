@@ -17,6 +17,7 @@ export interface Person {
   room: string;
   mic?: boolean;
   cam?: boolean;
+  screen?: boolean; // sharing their screen
   place?: string;
 }
 
@@ -146,7 +147,7 @@ export interface Game {
   places(): Place[];
   goToPlace(id: string): void;
   sendSignal(to: string, data: unknown): void;
-  setMedia(mic: boolean, cam: boolean): void;
+  setMedia(mic: boolean, cam: boolean, screen?: boolean): void;
   setLevel(id: string | null, level: number): void;
   iceServers(): RTCIceServer[] | null;
   canHear(id: string): boolean;

@@ -4,18 +4,23 @@
 // the open office: the engine decides) gets a direct WebRTC connection. The Go
 // server only relays the handshake; audio and video go peer to peer.
 //
-// Each connection has one audio and one video transceiver from the start, so
-// turning the mic or camera on or off is a replaceTrack, with no renegotiation.
-// The peer with the lower id makes the offer.
+// Each connection has three transceivers from the start, in this order: mic
+// audio, camera video and screen-share video. Turning any of them on or off is
+// a replaceTrack, with no renegotiation. The peer with the lower id makes the
+// offer; the answerer matches transceivers by position.
 
 import { rtcHooks, toast, useOffice } from "./store";
 
 type Signal = { sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; bye?: boolean };
 
+// transceiver positions
+const MIC = 0, CAM = 1, SCREEN = 2;
+
 interface Peer {
   id: string;
   pc: RTCPeerConnection;
-  stream: MediaStream;
+  stream: MediaStream; // their mic and camera
+  screen: MediaStream; // their screen share
   audio: HTMLAudioElement;
   pending: RTCIceCandidateInit[];
 }
@@ -29,6 +34,8 @@ let gains: Record<string, number> = {}; // 0..1 per person, from the engine (dis
 const volumeOf = (id: string) => Math.max(0, Math.min(1, gains[id] ?? 1));
 let micTrack: MediaStreamTrack | null = null;
 let camTrack: MediaStreamTrack | null = null;
+let screenTrack: MediaStreamTrack | null = null;
+const trackFor = (slot: number) => [micTrack, camTrack, screenTrack][slot] ?? null;
 let local: MediaStream | null = null;
 let audioCtx: AudioContext | null = null;
 const meters = new Map<string, { an: AnalyserNode; buf: Uint8Array<ArrayBuffer>; src: MediaStreamAudioSourceNode }>();
@@ -50,9 +57,15 @@ function publishLocal() {
 
 function publishStreams() {
   const streams: Record<string, MediaStream> = {};
-  for (const p of peers.values()) streams[p.id] = p.stream;
-  set({ streams });
+  const screens: Record<string, MediaStream> = {};
+  for (const p of peers.values()) {
+    streams[p.id] = p.stream;
+    screens[p.id] = p.screen;
+  }
+  set({ streams, screens });
 }
+
+const announce = () => get().game?.setMedia(!!micTrack, !!camTrack, !!screenTrack);
 
 function newPeer(id: string): Peer {
   const ice = get().game?.iceServers() || DEFAULT_ICE;
@@ -62,12 +75,13 @@ function newPeer(id: string): Peer {
   audio.autoplay = true;
   audio.srcObject = stream;
   audio.volume = volumeOf(id);
-  const peer: Peer = { id, pc, stream, audio, pending: [] };
+  const peer: Peer = { id, pc, stream, screen: new MediaStream(), audio, pending: [] };
   peers.set(id, peer);
 
   pc.onicecandidate = (e) => e.candidate && send(id, { candidate: e.candidate.toJSON() });
   pc.ontrack = (e) => {
-    if (!stream.getTracks().includes(e.track)) stream.addTrack(e.track);
+    const into = pc.getTransceivers().indexOf(e.transceiver) === SCREEN ? peer.screen : stream;
+    if (!into.getTracks().includes(e.track)) into.addTrack(e.track);
     if (e.track.kind === "audio") meter(id, stream);
     audio.play().catch(() => {});
     publishStreams();
@@ -89,6 +103,7 @@ async function connect(id: string) {
     // offerer: fixed transceivers, then the offer
     p.pc.addTransceiver(micTrack ?? "audio", { direction: "sendrecv" });
     p.pc.addTransceiver(camTrack ?? "video", { direction: "sendrecv" });
+    p.pc.addTransceiver(screenTrack ?? "video", { direction: "sendrecv" });
     const offer = await p.pc.createOffer();
     await p.pc.setLocalDescription(offer);
     send(id, { sdp: p.pc.localDescription!.toJSON() });
@@ -123,10 +138,10 @@ async function onSignal(from: string, raw: unknown) {
       p = peers.get(from) ?? newPeer(from);
       await p.pc.setRemoteDescription(data.sdp);
       // answer with our tracks on the offerer's transceivers
-      for (const t of p.pc.getTransceivers()) {
-        t.direction = "sendrecv";
-        const kind = t.receiver.track.kind;
-        await t.sender.replaceTrack(kind === "audio" ? micTrack : camTrack);
+      const ts = p.pc.getTransceivers();
+      for (let i = 0; i < ts.length; i++) {
+        ts[i].direction = "sendrecv";
+        await ts[i].sender.replaceTrack(trackFor(i));
       }
       const answer = await p.pc.createAnswer();
       await p.pc.setLocalDescription(answer);
@@ -153,11 +168,10 @@ function onNearby(ids: string[]) {
   for (const id of ids) connect(id).catch(() => close(id));
 }
 
-async function replaceAll(kind: "audio" | "video", track: MediaStreamTrack | null) {
+async function replaceAll(slot: number, track: MediaStreamTrack | null) {
   for (const p of peers.values()) {
-    for (const t of p.pc.getTransceivers()) {
-      if (t.receiver.track.kind === kind && t.currentDirection !== "stopped") await t.sender.replaceTrack(track).catch(() => {});
-    }
+    const t = p.pc.getTransceivers()[slot];
+    if (t && t.currentDirection !== "stopped") await t.sender.replaceTrack(track).catch(() => {});
   }
 }
 
@@ -165,6 +179,7 @@ function mediaError(e: unknown, what: string) {
   const name = (e as { name?: string })?.name;
   const msg =
     !window.isSecureContext ? `${what} needs https or localhost. Open the office at its https address.`
+    : name === "NotAllowedError" && what === "Screen sharing" ? "Screen sharing was cancelled or blocked."
     : name === "NotAllowedError" ? `Your browser blocked the ${what.toLowerCase()}. Allow it in the address bar, then try again.`
     : name === "NotFoundError" ? `No ${what.toLowerCase()} found.`
     : `Couldn't start the ${what.toLowerCase()}.`;
@@ -182,17 +197,17 @@ export async function setMic(on: boolean) {
     } catch (e) {
       return mediaError(e, "Microphone");
     }
-    await replaceAll("audio", micTrack);
+    await replaceAll(MIC, micTrack);
     meter("me", new MediaStream([micTrack]));
   } else if (!on && micTrack) {
     micTrack.stop();
     micTrack = null;
-    await replaceAll("audio", null);
+    await replaceAll(MIC, null);
     unmeter("me");
     get().game?.setLevel(null, 0);
   }
   set({ mic: !!micTrack, mediaError: null });
-  get().game?.setMedia(!!micTrack, !!camTrack);
+  announce();
   publishLocal();
 }
 
@@ -206,15 +221,41 @@ export async function setCam(on: boolean) {
     } catch (e) {
       return mediaError(e, "Camera");
     }
-    await replaceAll("video", camTrack);
+    await replaceAll(CAM, camTrack);
   } else if (!on && camTrack) {
     camTrack.stop();
     camTrack = null;
-    await replaceAll("video", null);
+    await replaceAll(CAM, null);
   }
   set({ cam: !!camTrack, mediaError: null });
-  get().game?.setMedia(!!micTrack, !!camTrack);
+  announce();
   publishLocal();
+}
+
+export async function setScreen(on: boolean) {
+  if (on && !screenTrack) {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      set({ mediaError: "This browser can't share its screen." });
+      return void toast({ title: "This browser can't share its screen." }, 6000, false);
+    }
+    try {
+      const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: false });
+      screenTrack = s.getVideoTracks()[0];
+    } catch (e) {
+      return mediaError(e, "Screen sharing");
+    }
+    screenTrack.contentHint = "detail"; // keep text sharp rather than motion smooth
+    const mine = screenTrack;
+    mine.onended = () => { if (screenTrack === mine) setScreen(false); }; // the browser's own "Stop sharing"
+    await replaceAll(SCREEN, screenTrack);
+  } else if (!on && screenTrack) {
+    screenTrack.onended = null;
+    screenTrack.stop();
+    screenTrack = null;
+    await replaceAll(SCREEN, null);
+  }
+  set({ screen: !!screenTrack, localScreen: screenTrack ? new MediaStream([screenTrack]) : null, mediaError: null });
+  announce();
 }
 
 export async function listDevices(kind: "audioinput" | "videoinput") {
@@ -281,11 +322,12 @@ export function stopRTC() {
   for (const id of [...peers.keys()]) close(id, true);
   micTrack?.stop();
   camTrack?.stop();
-  micTrack = camTrack = null;
+  screenTrack?.stop();
+  micTrack = camTrack = screenTrack = null;
   if (meterTimer) clearInterval(meterTimer);
   meterTimer = null;
   meters.clear();
-  set({ mic: false, cam: false, local: null, streams: {}, speaking: {} });
+  set({ mic: false, cam: false, screen: false, local: null, localScreen: null, streams: {}, screens: {}, speaking: {} });
   rtcHooks.nearby = rtcHooks.signal = rtcHooks.gains = undefined;
   gains = {};
 }

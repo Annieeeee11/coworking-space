@@ -303,6 +303,22 @@ func TestDesksMediaAndRTC(t *testing.T) {
 		return false
 	})
 
+	// so is screen sharing, and turning it off again
+	a.send(map[string]any{"type": "media", "mic": true, "cam": false, "screen": true})
+	sharing := func(want bool) func(map[string]any) bool {
+		return func(m map[string]any) bool {
+			for _, p := range m["people"].([]any) {
+				if pp := p.(map[string]any); pp["name"] == "ana" && pp["screen"] == want && pp["mic"] == true {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	b.match("people", sharing(true))
+	a.send(map[string]any{"type": "media", "mic": true, "cam": false})
+	b.match("people", sharing(false))
+
 	// rtc goes only to the named person, with the sender's id
 	a.send(map[string]any{"type": "rtc", "to": b.self, "data": map[string]any{"sdp": "v=0"}})
 	r := b.until("rtc")

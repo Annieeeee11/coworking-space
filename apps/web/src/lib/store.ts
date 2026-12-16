@@ -82,6 +82,11 @@ interface State {
   mediaError: string | null;
   local: MediaStream | null;
   streams: Record<string, MediaStream>;
+  screen: boolean; // you are sharing your screen
+  localScreen: MediaStream | null;
+  screens: Record<string, MediaStream>; // each call's screen-share stream (live only while they share)
+  meeting: boolean; // the big meeting view is open
+  pinned: string | null; // tile key shown large in the meeting view
   speaking: Record<string, boolean>;
   activity: Activity[];
   activityUnread: number;
@@ -128,6 +133,11 @@ export const useOffice = create<State>(() => ({
   mediaError: null,
   local: null,
   streams: {},
+  screen: false,
+  localScreen: null,
+  screens: {},
+  meeting: false,
+  pinned: null,
   speaking: {},
   activity: [],
   activityUnread: 0,
@@ -283,7 +293,14 @@ export const uiBridge = {
     if (me?.room && me.room !== prev?.room) updateTab("room", (t) => ({ ...t, label: roomName(me.room) }));
   },
   setPeople: (people: Person[]) => {
+    const before = get().people;
     set({ people });
+    // someone you can hear started sharing their screen
+    for (const p of people) {
+      if (p.screen && !before.find((b) => b.id === p.id)?.screen && get().nearby.includes(p.id) && !get().meeting) {
+        toast({ title: `${p.name} is sharing their screen`, avatar: p.avatar, action: { label: "View", run: () => openMeeting(screenKey(p.id)) } }, 6000);
+      }
+    }
     // keep DM tab labels in sync with renames
     for (const p of people) updateTab("dm:" + p.id, (t) => (t.label === p.name ? t : { ...t, label: p.name }));
   },
@@ -370,6 +387,21 @@ export const rtcHooks: {
   signal?: (from: string, data: unknown) => void;
   gains?: (gains: Record<string, number>) => void;
 } = {};
+
+// ---------- meeting view ----------
+/** Tile keys: a person's id for their camera, id + ":screen" for their screen share, "me" for you. */
+export const screenKey = (id: string) => id + ":screen";
+
+export function openMeeting(pin: string | null = null) {
+  set({ meeting: true, pinned: pin });
+}
+export function closeMeeting() {
+  set({ meeting: false, pinned: null });
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+export function togglePin(key: string) {
+  set((s) => ({ pinned: s.pinned === key ? null : key }));
+}
 
 /** Reads the saved desktop-notification choice into the store. */
 export function loadNotify() {

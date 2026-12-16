@@ -14,6 +14,7 @@ const ROWS: [string[], string][] = [
   [["T"], "Open chat"],
   [["P"], "People and rooms"],
   [["G"], "Agents list"],
+  [["V"], "Meeting view: everyone's video and screens, big"],
   [["1", "2", "3", "4"], "Wave, heart, coffee, party"],
   [["M"], "Sound on or off"],
   [["Esc"], "Close the card, or leave a text box"],
@@ -22,6 +23,7 @@ const ROWS: [string[], string][] = [
 const TIPS = [
   ["🎙️", "Turn on your mic or camera in the bar below. People near you, or in the same room, hear and see you. Voices get quieter as you walk away."],
   ["📢", "In Town hall, stand on the stage and everyone in the room hears you."],
+  ["🖥️", "Share your screen from the bar below. People you can hear see it; press V for the big view, double-click to pin."],
   ["🚪", "Walk into a room to join its private chat and call. Leave it to go back to the office chat."],
   ["🪑", "You get your own desk on the team floor, with your name on it. ⌘K → Your desk walks you back."],
   ["🤖", "Click any agent to see what it's doing. If it's yours, type in its card and you'll walk over to tell it."],

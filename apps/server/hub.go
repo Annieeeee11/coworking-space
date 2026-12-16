@@ -27,6 +27,7 @@ type Person struct {
 	Desk   int     `json:"desk"`   // index into Desks, -1 if none free
 	Mic    bool    `json:"mic"`
 	Cam    bool    `json:"cam"`
+	Screen bool    `json:"screen"` // sharing their screen
 }
 
 // ChatMessage is one chat line. Office and room history live in memory only;
@@ -321,6 +322,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			Status  string          `json:"status"`
 			Mic     bool            `json:"mic"`
 			Cam     bool            `json:"cam"`
+			Screen  bool            `json:"screen"`
 			Desk    bool            `json:"desk"`  // join: start at my desk
 			ID      string          `json:"id"`    // react: the message
 			Emoji   string          `json:"emoji"` // react
@@ -432,10 +434,10 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			h.sendTo(target, map[string]any{"type": "wave", "from": from.ID, "name": from.Name})
 			h.Broadcast(map[string]any{"type": "emote", "id": from.ID, "emote": "wave", "to": to.ID})
 
-		case "media": // mic / camera on or off, shown to everyone
+		case "media": // mic / camera / screen share on or off, shown to everyone
 			h.mu.Lock()
-			changed := c.person.Mic != msg.Mic || c.person.Cam != msg.Cam
-			c.person.Mic, c.person.Cam = msg.Mic, msg.Cam
+			changed := c.person.Mic != msg.Mic || c.person.Cam != msg.Cam || c.person.Screen != msg.Screen
+			c.person.Mic, c.person.Cam, c.person.Screen = msg.Mic, msg.Cam, msg.Screen
 			h.mu.Unlock()
 			if changed {
 				h.Broadcast(map[string]any{"type": "people", "people": h.People()})

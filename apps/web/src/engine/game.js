@@ -877,7 +877,7 @@ function homeSpot() {
 function newPerson(p) {
   const look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple;
   const x = p.x || DOOR.x, y = p.y || DOOR.y;
-  return { id: p.id, name: p.name, look, x, y, tx: x, ty: y, dir: p.dir || 'down', walkT: 0, pose: 'stand', bubble: null, emote: null, pendingVisit: null, status: p.status || 'active', room: p.room || '', pingUntil: 0, desk: p.desk ?? -1, mic: !!p.mic, cam: !!p.cam };
+  return { id: p.id, name: p.name, look, x, y, tx: x, ty: y, dir: p.dir || 'down', walkT: 0, pose: 'stand', bubble: null, emote: null, pendingVisit: null, status: p.status || 'active', room: p.room || '', pingUntil: 0, desk: p.desk ?? -1, mic: !!p.mic, cam: !!p.cam, screen: !!p.screen };
 }
 function reconcilePeople(list) {
   const seen = new Set();
@@ -886,7 +886,7 @@ function reconcilePeople(list) {
     seen.add(p.id);
     const cur = people.get(p.id);
     if (!cur) { people.set(p.id, newPerson(p)); }
-    else { cur.name = p.name; cur.look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple; cur.status = p.status || 'active'; cur.room = p.room || ''; cur.desk = p.desk ?? -1; cur.mic = !!p.mic; cur.cam = !!p.cam; }
+    else { cur.name = p.name; cur.look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple; cur.status = p.status || 'active'; cur.room = p.room || ''; cur.desk = p.desk ?? -1; cur.mic = !!p.mic; cur.cam = !!p.cam; cur.screen = !!p.screen; }
   }
   for (const id of [...people.keys()]) if (!seen.has(id)) people.delete(id);
   const mine = list.find((p) => p.id === selfId);
@@ -1015,7 +1015,10 @@ function handle(msg) {
       firstHello = false;
       break;
     case 'roster': if (msg.owners) setOwners(msg.owners); reconcileBots(msg.bots || [], true); break;
-    case 'you': myOwner = msg.owner || null; ui.setMyOwner(myOwner); setOwners(owners); publishAgents(); break;
+    case 'you':
+      myOwner = msg.owner || null; ui.setMyOwner(myOwner); setOwners(owners); publishAgents();
+      if (mediaState.mic || mediaState.cam || mediaState.screen) setMedia(mediaState.mic, mediaState.cam, mediaState.screen); // after a reconnect the server starts with everything off
+      break;
     case 'repo': setRepo(msg.repo); break;
     case 'people': reconcilePeople(msg.people || []); publishNearby(); break;
     case 'chat': if (msg.msg) onChat(msg.msg); break;
@@ -1236,8 +1239,8 @@ function fullURL(look) { const c = mk(16, 20); c.getContext('2d').drawImage(spri
 function publishMe() { ui.setMe(me ? { id: selfId, name: me.name, lookName: me.lookName, avatar: headURL(me.look), status: myStatus, room: myRoom } : null); }
 let lastPeopleKey = '';
 function publishPeople() {
-  const list = [...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: headURL(p.look), status: p.status || 'active', room: p.room || '', mic: !!p.mic, cam: !!p.cam, place: placeAt(p.x, p.y) }));
-  const key = JSON.stringify(list.map((p) => [p.id, p.name, p.status, p.room, p.mic, p.cam, p.place, p.avatar.length]));
+  const list = [...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: headURL(p.look), status: p.status || 'active', room: p.room || '', mic: !!p.mic, cam: !!p.cam, screen: !!p.screen, place: placeAt(p.x, p.y) }));
+  const key = JSON.stringify(list.map((p) => [p.id, p.name, p.status, p.room, p.mic, p.cam, p.screen, p.place, p.avatar.length]));
   if (key === lastPeopleKey) return;
   lastPeopleKey = key;
   ui.setPeople(list);
@@ -1592,8 +1595,8 @@ function freeNear(x, y) {
   return { x, y };
 }
 function sendSignal(to, data) { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'rtc', to, data })); }
-function setMedia(mic, cam) { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'media', mic, cam })); mediaState = { mic, cam }; }
-let mediaState = { mic: false, cam: false };
+function setMedia(mic, cam, screen = false) { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'media', mic, cam, screen })); mediaState = { mic, cam, screen }; }
+let mediaState = { mic: false, cam: false, screen: false };
 
 // set localStorage cw.debug=1 to inspect the engine from the console
 if (localStorage.getItem('cw.debug')) window.__cw = () => ({ me: me && { x: me.x, y: me.y, path: me.path.length, final: me.final, arrived: me.arrived, visit: me.visit && me.visit.phase }, keys: [...keys], cam: [camX, camY, viewW, viewH], myDesk, myRoom, hearing: hearing(), blockedAtMe: me && isBlocked(me.x, me.y), pathTo: (x, y) => findPath(me.x, me.y, x, y).length });

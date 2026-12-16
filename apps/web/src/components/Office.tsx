@@ -2,13 +2,14 @@
 
 import { useEffect } from "react";
 import clsx from "clsx";
-import { loadNotify, openChat, setTheme, togglePane, useOffice, type Theme } from "@/lib/store";
+import { closeMeeting, loadNotify, openChat, openMeeting, setTheme, togglePane, useOffice, type Theme } from "@/lib/store";
 import { startRTC, stopRTC } from "@/lib/rtc";
 import { Stage } from "./Stage";
 import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
 import { MapHud } from "./MapHud";
 import { VideoTiles } from "./VideoTiles";
+import { MeetingView } from "./MeetingView";
 import { MediaDock } from "./MediaDock";
 import { VoiceHint } from "./VoiceHint";
 import { AgentCard } from "./AgentCard";
@@ -46,6 +47,10 @@ export function Office() {
       if (k === "t" && s.me) { e.preventDefault(); openChat(); }
       else if (k === "p") togglePane("people");
       else if (k === "g") togglePane("agents");
+      else if (k === "v" && s.me) {
+        if (s.meeting) closeMeeting();
+        else openMeeting();
+      }
       else if (k === "?" || (k === "/" && e.shiftKey)) useOffice.setState({ helpOpen: true });
       else if (k === "enter" && s.selectedId && s.me) { e.preventDefault(); useOffice.setState({ cardFocus: s.cardFocus + 1 }); }
     };
@@ -80,6 +85,7 @@ export function Office() {
         <Stage />
         <MapHud />
         <VideoTiles />
+        <MeetingView />
         <AgentCard />
         <Toasts />
         <VoiceHint />
