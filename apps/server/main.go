@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"flag"
 	"io/fs"
 	"log"
@@ -50,6 +51,9 @@ func defaultData() string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		os.Exit(runMCP(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	listen := flag.String("listen", "0.0.0.0:8040", "address to listen on (hub)")
 	data := flag.String("data", defaultData(), "AO data dir (the folder holding ao.db)")
 	demo := flag.Bool("demo", false, "use fake agents instead of AO")
@@ -134,6 +138,13 @@ func main() {
 	}
 
 	hub := NewHub()
+	if raw := os.Getenv("ICE_SERVERS"); raw != "" { // e.g. a TURN server for strict networks
+		var ice []any
+		if err := json.Unmarshal([]byte(raw), &ice); err != nil {
+			log.Fatalf("ICE_SERVERS is not a JSON list: %v", err)
+		}
+		hub.ICE = ice
+	}
 	if *demo {
 		hub.Mode = "demo"
 	}
@@ -182,6 +193,9 @@ func main() {
 	})
 	mux.Handle("/avatars/", &AvatarHandler{Dir: filepath.Join(*data, "avatars")})
 	mux.Handle("/api/prompt", &PromptHandler{Office: office, Hub: hub, AllowAny: *allowAny || *public, WakeLog: "wakes.jsonl"})
+	api := &API{Hub: hub, Office: office, AllowAny: *allowAny || *public}
+	mux.HandleFunc("/api/people", api.People)
+	mux.HandleFunc("/api/chat", api.Chat)
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte("ok")) })
 
 	srv := &http.Server{Addr: *listen, Handler: withCORS(mux), ReadHeaderTimeout: 10 * time.Second}

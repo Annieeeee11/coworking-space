@@ -24,6 +24,9 @@ type Person struct {
 	Dir    string  `json:"dir"`
 	Status string  `json:"status"` // active, busy, focus, away
 	Room   string  `json:"room"`   // room id, "" in the open office
+	Desk   int     `json:"desk"`   // index into Desks, -1 if none free
+	Mic    bool    `json:"mic"`
+	Cam    bool    `json:"cam"`
 }
 
 // ChatMessage is one chat line. Office and room history live in memory only;
@@ -61,12 +64,12 @@ var emotes = map[string]bool{"wave": true, "heart": true, "coffee": true, "party
 var dirs = map[string]bool{"up": true, "down": true, "left": true, "right": true}
 var statuses = map[string]bool{"active": true, "busy": true, "focus": true, "away": true}
 
-// clampPos keeps a reported position on the 480x270 map.
+// clampPos keeps a reported position inside the building.
 func clampPos(x, y float64) (float64, float64) {
 	if x != x || y != y { // NaN
 		return 240, 108
 	}
-	return max(4, min(476, x)), max(34, min(266, y))
+	return max(4, min(World.BW-4, x)), max(34, min(World.BH-4, y))
 }
 
 var looks = map[string]bool{"hoodie": true, "simple": true, "cat": true, "robot": true}
@@ -89,13 +92,42 @@ type Hub struct {
 	repo     func() map[string]any
 	chat     []ChatMessage
 	roomChat map[string][]ChatMessage
-	store    *ChatStore // optional: saves chat across restarts
+	store    *ChatStore     // optional: saves chat across restarts
+	deskOf   map[string]int // name -> desk, so people keep their desk across visits
+	ICE      []any          // WebRTC ICE servers handed to browsers
+}
+
+// defaultICE is a public STUN server: enough for most home and office
+// networks. Set ICE_SERVERS (JSON) to add a TURN server for strict NATs.
+var defaultICE = []any{map[string]any{"urls": []string{"stun:stun.l.google.com:19302"}}}
+
+// assignDesk gives name their previous desk if it is free, else the first
+// free one, else -1. Call with h.mu held.
+func (h *Hub) assignDesk(c *client, name string) int {
+	taken := map[int]bool{}
+	for x := range h.clients {
+		if x != c && x.joined && x.person.Desk >= 0 {
+			taken[x.person.Desk] = true
+		}
+	}
+	if d, ok := h.deskOf[name]; ok && !taken[d] {
+		return d
+	}
+	for i := range Desks {
+		if !taken[i] {
+			if _, mine := h.deskOf[name]; !mine {
+				h.deskOf[name] = i
+			}
+			return i
+		}
+	}
+	return -1
 }
 
 func NewHub() *Hub {
 	return &Hub{clients: map[*client]bool{}, roster: func() []BotView { return nil }, Mode: "live", Policy: "owner",
 		owners: func() []Owner { return nil }, resolve: func(string, net.IP) (Owner, bool) { return Owner{}, false },
-		repo: func() map[string]any { return nil }, roomChat: map[string][]ChatMessage{}}
+		repo: func() map[string]any { return nil }, roomChat: map[string][]ChatMessage{}, deskOf: map[string]int{}, ICE: defaultICE}
 }
 
 // addChat stores an office or room message and returns it.
@@ -217,14 +249,15 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	c := &client{send: make(chan []byte, 128), person: Person{ID: newID(), Status: "active"}}
+	c := &client{send: make(chan []byte, 128), person: Person{ID: newID(), Status: "active", Desk: -1}}
 	h.mu.Lock()
 	h.clients[c] = true
 	h.mu.Unlock()
 
 	ip := remoteIP(r)
 	hello, _ := json.Marshal(map[string]any{"type": "hello", "self": c.person.ID, "mode": h.Mode, "policy": h.Policy,
-		"bots": h.roster(), "owners": h.owners(), "people": h.People(), "repo": h.repo(), "chat": h.ChatHistory(), "rooms": Rooms})
+		"bots": h.roster(), "owners": h.owners(), "people": h.People(), "repo": h.repo(), "chat": h.ChatHistory(), "rooms": Rooms,
+		"world": World, "desks": Desks, "ice": h.ICE})
 	c.send <- hello
 
 	done := make(chan struct{})
@@ -266,23 +299,27 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		h.Broadcast(map[string]any{"type": "people", "people": h.People()})
 	}
 
-	conn.SetReadLimit(4096)
+	conn.SetReadLimit(32 << 10) // WebRTC offers are a few KB
 	var lastMove, lastEmote time.Time
-	var chatTimes, waveTimes []time.Time
+	var chatTimes, waveTimes, rtcTimes []time.Time
 	for {
 		var msg struct {
-			Type    string  `json:"type"`
-			Name    string  `json:"name"`
-			Look    string  `json:"look"`
-			X       float64 `json:"x"`
-			Y       float64 `json:"y"`
-			Dir     string  `json:"dir"`
-			Emote   string  `json:"emote"`
-			Key     string  `json:"key"`
-			Text    string  `json:"text"`
-			Channel string  `json:"channel"`
-			To      string  `json:"to"`
-			Status  string  `json:"status"`
+			Type    string          `json:"type"`
+			Name    string          `json:"name"`
+			Look    string          `json:"look"`
+			X       float64         `json:"x"`
+			Y       float64         `json:"y"`
+			Dir     string          `json:"dir"`
+			Emote   string          `json:"emote"`
+			Key     string          `json:"key"`
+			Text    string          `json:"text"`
+			Channel string          `json:"channel"`
+			To      string          `json:"to"`
+			Status  string          `json:"status"`
+			Mic     bool            `json:"mic"`
+			Cam     bool            `json:"cam"`
+			Desk    bool            `json:"desk"` // join: start at my desk
+			Data    json.RawMessage `json:"data"`
 		}
 		if err := conn.ReadJSON(&msg); err != nil {
 			break
@@ -362,6 +399,25 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			h.sendTo(target, map[string]any{"type": "wave", "from": from.ID, "name": from.Name})
 			h.Broadcast(map[string]any{"type": "emote", "id": from.ID, "emote": "wave", "to": to.ID})
 
+		case "media": // mic / camera on or off, shown to everyone
+			h.mu.Lock()
+			changed := c.person.Mic != msg.Mic || c.person.Cam != msg.Cam
+			c.person.Mic, c.person.Cam = msg.Mic, msg.Cam
+			h.mu.Unlock()
+			if changed {
+				h.Broadcast(map[string]any{"type": "people", "people": h.People()})
+			}
+
+		case "rtc": // WebRTC signaling: relayed to one person, never stored
+			if len(msg.Data) == 0 || len(msg.Data) > 16<<10 || !rateLimit(&rtcTimes, 80, 5*time.Second) {
+				continue
+			}
+			target, _, ok := h.findPerson(msg.To)
+			if !ok || target == c {
+				continue
+			}
+			h.sendTo(target, map[string]any{"type": "rtc", "from": c.person.ID, "data": msg.Data})
+
 		case "emote":
 			if !emotes[msg.Emote] || time.Since(lastEmote) < 500*time.Millisecond {
 				continue
@@ -383,6 +439,12 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				x, y = 241, 108
 			}
 			h.mu.Lock()
+			if !c.joined || c.person.Name != name {
+				c.person.Desk = h.assignDesk(c, name)
+			}
+			if msg.Desk && c.person.Desk >= 0 { // first visit this session: start at your desk
+				x, y = Desks[c.person.Desk].Seat()
+			}
 			c.person.Name, c.person.Look, c.joined = name, look, true
 			c.person.X, c.person.Y, c.person.Dir = x, y, "down"
 			if statuses[msg.Status] {

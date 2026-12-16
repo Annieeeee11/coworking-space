@@ -2,28 +2,42 @@
 
 import { useEffect } from "react";
 import clsx from "clsx";
-import { openChat, togglePane, useOffice } from "@/lib/store";
+import { openChat, setTheme, togglePane, useOffice, type Theme } from "@/lib/store";
+import { startRTC, stopRTC } from "@/lib/rtc";
 import { Stage } from "./Stage";
+import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
-import { TopBar } from "./TopBar";
-import { Dock } from "./Dock";
+import { MapHud } from "./MapHud";
+import { VideoTiles } from "./VideoTiles";
+import { MediaDock } from "./MediaDock";
 import { AgentCard } from "./AgentCard";
 import { Toasts } from "./Toasts";
 import { JoinDialog } from "./JoinDialog";
 import { HelpDialog } from "./HelpDialog";
+import { SettingsDialog } from "./SettingsDialog";
+import { CommandPalette } from "./CommandPalette";
+import { Button } from "./ui";
 
 const typing = () => {
   const a = document.activeElement as HTMLElement | null;
-  return !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable);
+  return !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT" || a.isContentEditable);
 };
 
 export function Office() {
   const sideOpen = useOffice((s) => s.sideOpen);
+  const left = useOffice((s) => s.left);
 
   useEffect(() => {
+    const saved = localStorage.getItem("cw.theme") as Theme | null;
+    setTheme(saved === "dark" ? "dark" : "light");
     // the panel starts closed on phones so the map is visible
     if (window.innerWidth < 900) useOffice.setState({ sideOpen: false });
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        useOffice.setState((s) => ({ paletteOpen: !s.paletteOpen }));
+        return;
+      }
       if (typing() || e.metaKey || e.ctrlKey || e.altKey) return;
       const s = useOffice.getState();
       const k = e.key.toLowerCase();
@@ -34,21 +48,44 @@ export function Office() {
       else if (k === "enter" && s.selectedId && s.me) { e.preventDefault(); useOffice.setState({ cardFocus: s.cardFocus + 1 }); }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const stop = startRTC();
+    return () => { window.removeEventListener("keydown", onKey); stop(); };
   }, []);
+
+  useEffect(() => {
+    if (!left) return;
+    stopRTC();
+    useOffice.getState().game?.leave();
+  }, [left]);
+
+  if (left)
+    return (
+      <div className="grid h-dvh place-items-center bg-base p-6 text-center">
+        <div>
+          <div className="text-5xl">👋</div>
+          <h1 className="mt-4 text-[22px] font-bold tracking-tight">You left the office</h1>
+          <p className="mt-1.5 text-[14px] text-dim">Your desk stays yours while you&apos;re gone.</p>
+          <Button className="mt-6 h-11 px-6 text-[14px]" onClick={() => location.reload()}>Come back in</Button>
+        </div>
+      </div>
+    );
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-base">
+      <Rail />
       <Sidebar />
       <main className={clsx("relative min-w-0 flex-1 overflow-hidden", sideOpen && "max-[899px]:pointer-events-none")}>
         <Stage />
-        <TopBar />
+        <MapHud />
+        <VideoTiles />
         <AgentCard />
         <Toasts />
-        <Dock />
+        <MediaDock />
       </main>
       <JoinDialog />
       <HelpDialog />
+      <SettingsDialog />
+      <CommandPalette />
     </div>
   );
 }

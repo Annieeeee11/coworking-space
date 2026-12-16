@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
 @theme {
   --color-base: #0d0f15;
   --color-panel: #141720;
@@ -29,8 +31,36 @@
   }
 }
 
+/* light is the default; dark comes from settings (data-theme on <html>) */
+:root, :root[data-theme="light"] {
+  --color-base: #eceef3;
+  --color-panel: #ffffff;
+  --color-raised: #f3f4f8;
+  --color-hover: #e9ebf1;
+  --color-line: #1d203014;
+  --color-fg: #1d2030;
+  --color-dim: #5d6277;
+  --color-faint: #9296a8;
+  --color-accent: #6c5cff;
+  --color-accent-strong: #5a49f5;
+  --shadow-float: 0 8px 28px -8px #1d20302e, 0 1px 3px #1d20301a;
+}
+:root[data-theme="dark"] {
+  --color-base: #0d0f15;
+  --color-panel: #171a23;
+  --color-raised: #1e222d;
+  --color-hover: #262b38;
+  --color-line: #ffffff14;
+  --color-fg: #e8eaf0;
+  --color-dim: #9096a8;
+  --color-faint: #5f6577;
+  --color-accent: #8b7cff;
+  --color-accent-strong: #7262ff;
+  --shadow-float: 0 12px 36px -10px #000c, 0 1px 2px #0006;
+}
+.shadow-float { box-shadow: var(--shadow-float); }
 html, body { background: var(--color-base); color: var(--color-fg); }
 body { font-family: var(--font-sans); overscroll-behavior: none; }
 .pixel { image-rendering: pixelated; image-rendering: crisp-edges; }
 ::selection { background: color-mix(in srgb, var(--color-accent) 40%, transparent); }
-* { scrollbar-width: thin; scrollbar-color: #ffffff1f transparent; }
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--color-fg) 15%, transparent) transparent; }

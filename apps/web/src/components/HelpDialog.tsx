@@ -8,6 +8,8 @@ import { Button, Kbd } from "./ui";
 const ROWS: [string[], string][] = [
   [["W", "A", "S", "D"], "Walk (or the arrow keys)"],
   [["Click"], "Walk to a spot, or pick an agent"],
+  [["⌘", "K"], "Find people, agents and places"],
+  [["+", "−"], "Zoom the map"],
   [["Enter"], "Message the agent you picked"],
   [["T"], "Open chat"],
   [["P"], "People and rooms"],
@@ -18,7 +20,9 @@ const ROWS: [string[], string][] = [
 ];
 
 const TIPS = [
-  ["🚪", "Walk into a room to join its private chat. Leave it to go back to the office chat."],
+  ["🎙️", "Turn on your mic or camera in the bar below. People near you, or in the same room, hear and see you. Walk away to leave."],
+  ["🚪", "Walk into a room to join its private chat and call. Leave it to go back to the office chat."],
+  ["🪑", "You get your own desk on the team floor, with your name on it. ⌘K → Your desk walks you back."],
   ["🤖", "Click any agent to see what it's doing. If it's yours, type in its card and you'll walk over to tell it."],
   ["👋", "In People, hover over someone to wave, send a direct message or walk to them."],
   ["🎯", "Set your status to Focus to mute sounds and pop-ups."],
@@ -36,7 +40,7 @@ export function HelpDialog() {
   const close = () => useOffice.setState({ helpOpen: false });
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 backdrop-blur-sm" onClick={close}>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4 backdrop-blur-sm" onClick={close}>
       <div onClick={(e) => e.stopPropagation()} className="max-h-[90dvh] w-full max-w-[640px] animate-pop overflow-y-auto rounded-3xl border border-line bg-panel p-6 shadow-2xl">
         <div className="flex items-start justify-between">
           <div>

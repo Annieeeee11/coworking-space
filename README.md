@@ -26,13 +26,32 @@ A pnpm monorepo:
 - **Repo corner:** the boardroom shows the latest people active on the GitHub repo
   (default `OrchestratorInc/agent-orchestrator`) as visitors at the table, each with
   their last action ("merged PR #9722"). Click one for the details and a link.
-- **Side panel** with three tabs. **People**: room cards with who's inside (click to
-  walk there), everyone's status, and an invite link. **Chat**: office, room and direct
-  messages. **Agents**: grouped into needs attention / working / idle, searchable, with
-  owner filters. The bottom dock has your status, emotes, chat, people, sound and help.
-- **Meeting rooms:** Huddle A, Huddle B, Repo corner, Lounge and Game room are walled
-  rooms with doors. Walk in (or click a room in the panel) and you get that room's own
-  chat. Only people inside see it, and anyone walking in later sees its recent history.
+- **A big office you walk around in.** The camera follows you, `+`/`−` zoom, and a
+  minimap in the corner shows everyone (click it to walk there). Past the agent floor
+  there's a team floor where **everyone gets their own desk** with their name on it (you
+  start there, and get the same desk back next visit), a Media room, three focus booths,
+  a Town hall, a Library, central couches, a café, and a garden with a pond, with trees
+  outside. A chip at the top says where you are ("Your desk", "Café", "Media room").
+- **Voice and video by proximity.** Turn on your mic or camera in the bottom bar (each
+  has a device picker). People within a few steps of you in the open office, or in the
+  same room, hear and see you: their video tiles appear at the top, a green ring shows
+  who's talking, and walking away ends it. Audio and video go straight between browsers
+  over WebRTC; the server only relays the handshake. Browsers allow the mic and camera
+  only on `https://` or `localhost`.
+- **Gather-style layout.** A left icon rail (find, map, chat, people, agents, activity,
+  help, settings) opens one panel at a time. **People**: room cards and everyone's
+  status and place. **Chat**: office, room and direct messages. **Agents**: needs
+  attention / working / idle. **Activity**: waves and messages you got. `⌘K` finds any
+  person, agent, room or area and walks you there, or runs a command. Settings has
+  light and dark mode, devices and sound. The bottom bar has you, mic, camera,
+  reactions, sound and Leave.
+- **MCP server:** `coworking-space mcp` lets Claude Code or any MCP client see who's in
+  the office, read and post chat, and message your agents. See
+  [apps/server/MCP.md](apps/server/MCP.md).
+- **Meeting rooms:** Huddle A, Huddle B, Repo corner, Lounge, Game room, Media room, the
+  focus booths, Town hall, Library and Garden are walled rooms with doors. Walk in (or click a room in the panel) and you get that room's own
+  chat and call. Only people inside see it or hear you, and anyone walking in later sees
+  its recent chat history.
   The rest of the office fades back while you're inside.
 - **Chat tabs:** 🏢 Office (everyone), 🚪 the room you're in, and 💬 direct messages.
   `T` jumps to the chat. Office and room messages also pop up as speech bubbles over the
@@ -106,6 +125,9 @@ copy on port 8040 first.
 | `--chat-db` | `chat.db` | SQLite file for chat history; `DATABASE_URL` (Postgres) wins if set |
 | `--dev-origin` | (none) | one extra browser origin allowed to use the API and websocket, for the Next dev server (`DEV_ORIGIN`) |
 | `PORT` | | cloud hosts set this; the office listens on it |
+| `ICE_SERVERS` | Google STUN | JSON list of WebRTC ICE servers, e.g. add a TURN server so calls work on strict networks |
+
+Run `coworking-space mcp` for the MCP server (see [apps/server/MCP.md](apps/server/MCP.md)).
 
 ## Shared office for several people
 
@@ -282,12 +304,14 @@ Dockerfile, render.yaml             cloud deploy (builds web, then server)
 scripts/copy-web.mjs                copies the Next export into apps/server/web/dist
 
 apps/web/src/
-  engine/game.js   the pixel office: 480×270 canvas, all art drawn in code, movement,
-                   A* pathing, sound, websocket; talks to React through callbacks
-  lib/store.ts     Zustand store: people, agents, chat tabs, toasts, panel state
+  engine/game.js   the pixel office: a 960×620 world drawn in code, camera, zoom,
+                   minimap, A* pathing, sound, websocket, who's near you
+  lib/store.ts     Zustand store: people, agents, chat tabs, toasts, panels, theme, media
+  lib/rtc.ts       proximity voice and video (WebRTC mesh, devices, speaking levels)
   lib/types.ts     shared types for the engine and the UI
-  components/      Office, Stage (canvas), Sidebar + People/Chat/Agents panes,
-                   AgentCard, Dock, StatusMenu, Toasts, JoinDialog, HelpDialog
+  components/      Office, Stage (canvas), Rail, Sidebar + People/Chat/Agents/Activity
+                   panes, MapHud (place, zoom, minimap), VideoTiles, MediaDock,
+                   CommandPalette (⌘K), SettingsDialog, AgentCard, Toasts, dialogs
 
 apps/server/
 main.go      flags, routes, serves the embedded front end
@@ -295,8 +319,11 @@ cors.go      --dev-origin for the Next dev server
 store.go     read-only queries on ao.db
 watcher.go   poll + fsnotify, cursors, roster diff
 coalesce.go  250ms burst coalescing
-hub.go       websocket fan-out: presence, chat (office, rooms, DMs), status, waves
-rooms.go     meeting room geometry (the browser builds walls from it)
+hub.go       websocket fan-out: presence, chat (office, rooms, DMs), status, waves,
+             desks, mic/camera state, WebRTC signaling relay
+rooms.go     world size, rooms and desks (the browser builds walls from it)
+api.go       /api/people and /api/chat for the MCP server
+mcp.go       `coworking-space mcp`: stdio MCP server
 office.go    merges teammates' agents, owner keys, prompt routing, /reporter
 reporter.go  --join mode: stream your agents to someone else's office
 github.go    repo corner: GitHub events → visitors

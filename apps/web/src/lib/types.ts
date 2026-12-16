@@ -15,6 +15,15 @@ export interface Person {
   avatar: string;
   status: Status;
   room: string;
+  mic?: boolean;
+  cam?: boolean;
+  place?: string;
+}
+
+export interface Place {
+  id: string; // "desk" | "room:<id>" | "area:<id>"
+  name: string;
+  kind: "desk" | "room" | "area";
 }
 
 export interface Agent {
@@ -95,6 +104,10 @@ export interface UI {
   wave(msg: { from: string; name: string }): void;
   flashPerson(id: string): void;
   promptStatus(text: string, err: boolean): void;
+  setZoom(z: number): void;
+  setPlace(name: string): void;
+  setNearby(ids: string[]): void;
+  rtc(from: string, data: unknown): void;
 }
 
 export interface Game {
@@ -112,4 +125,15 @@ export interface Game {
   looks(): Look[];
   savedProfile(): { name: string; look: string };
   destroy(): void;
+  zoomIn(): void;
+  zoomOut(): void;
+  recenter(): void;
+  attachMinimap(c: HTMLCanvasElement | null): void;
+  places(): Place[];
+  goToPlace(id: string): void;
+  sendSignal(to: string, data: unknown): void;
+  setMedia(mic: boolean, cam: boolean): void;
+  setLevel(id: string | null, level: number): void;
+  iceServers(): RTCIceServer[] | null;
+  leave(): void;
 }

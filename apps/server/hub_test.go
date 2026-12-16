@@ -254,3 +254,64 @@ func TestCheckOrigin(t *testing.T) {
 		t.Error("dev origin should pass")
 	}
 }
+
+func TestDesksMediaAndRTC(t *testing.T) {
+	h := NewHub()
+	srv := httptest.NewServer(httptestHandler(h))
+	defer srv.Close()
+
+	// the layout is consistent: desks don't sit inside rooms, rooms stay in the building
+	for i, d := range Desks {
+		if x, y := d.Seat(); RoomAt(x, y) != "" || x > World.BW || y > World.BH {
+			t.Fatalf("desk %d seat (%v,%v) is in room %q or outside", i, x, y, RoomAt(x, y))
+		}
+	}
+	for _, r := range Rooms {
+		if r.X+r.W > World.BW || r.Y+r.H > World.BH {
+			t.Fatalf("room %s leaves the building", r.ID)
+		}
+	}
+
+	a, b := dialHub(t, srv.URL), dialHub(t, srv.URL)
+	a.send(map[string]any{"type": "join", "name": "ana", "desk": true})
+	a.until("you") // ana is in before ben asks for a desk
+	b.send(map[string]any{"type": "join", "name": "ben", "desk": true})
+	var me map[string]any
+	b.match("people", func(m map[string]any) bool {
+		for _, p := range m["people"].([]any) {
+			if pp := p.(map[string]any); pp["name"] == "ana" {
+				me = pp
+				return true
+			}
+		}
+		return false
+	})
+	sx, sy := Desks[0].Seat()
+	if me["desk"] != float64(0) || me["x"] != sx || me["y"] != sy {
+		t.Fatalf("ana should start at desk 0's seat: %v", me)
+	}
+	b.peopleState(func(s map[string]string) bool { return s["ben"] != "" })
+
+	// mic/cam state is broadcast
+	a.send(map[string]any{"type": "media", "mic": true, "cam": false})
+	b.match("people", func(m map[string]any) bool {
+		for _, p := range m["people"].([]any) {
+			if pp := p.(map[string]any); pp["name"] == "ana" && pp["mic"] == true && pp["cam"] == false {
+				return true
+			}
+		}
+		return false
+	})
+
+	// rtc goes only to the named person, with the sender's id
+	a.send(map[string]any{"type": "rtc", "to": b.self, "data": map[string]any{"sdp": "v=0"}})
+	r := b.until("rtc")
+	if r["from"] != a.self || r["data"].(map[string]any)["sdp"] != "v=0" {
+		t.Fatalf("rtc relay: %v", r)
+	}
+
+	// a returning name gets the same desk back
+	if d := h.deskOf["ben"]; d != 1 {
+		t.Fatalf("ben's desk = %d", d)
+	}
+}

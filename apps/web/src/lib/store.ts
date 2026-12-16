@@ -3,7 +3,16 @@
 import { create } from "zustand";
 import type { Agent, ChatMessage, Game, Look, Me, Owner, Person, Room, Status, Visitor } from "./types";
 
-export type Pane = "people" | "chat" | "agents";
+export type Pane = "people" | "chat" | "agents" | "activity";
+export type Theme = "light" | "dark";
+
+export interface Activity {
+  id: number;
+  title: string;
+  body?: string;
+  avatar?: string;
+  ts: number;
+}
 
 export interface ChatTab {
   key: string; // "office" | "room" | "dm:<personId>"
@@ -57,6 +66,24 @@ interface State {
   prompt: { text: string; err: boolean } | null;
   composerFocus: number; // bump to focus the chat composer
   cardFocus: number; // bump to focus the agent card's message box
+
+  // map + media
+  zoom: number;
+  place: string;
+  nearby: string[];
+  minimap: boolean;
+  paletteOpen: boolean;
+  settingsOpen: boolean;
+  theme: Theme;
+  mic: boolean;
+  cam: boolean;
+  mediaError: string | null;
+  local: MediaStream | null;
+  streams: Record<string, MediaStream>;
+  speaking: Record<string, boolean>;
+  activity: Activity[];
+  activityUnread: number;
+  left: boolean;
 }
 
 export const useOffice = create<State>(() => ({
@@ -85,7 +112,29 @@ export const useOffice = create<State>(() => ({
   prompt: null,
   composerFocus: 0,
   cardFocus: 0,
+  zoom: 2,
+  place: "",
+  nearby: [],
+  minimap: true,
+  paletteOpen: false,
+  settingsOpen: false,
+  theme: "light",
+  mic: false,
+  cam: false,
+  mediaError: null,
+  local: null,
+  streams: {},
+  speaking: {},
+  activity: [],
+  activityUnread: 0,
+  left: false,
 }));
+
+export function setTheme(theme: Theme) {
+  set({ theme });
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem("cw.theme", theme);
+}
 
 const set = useOffice.setState;
 const get = useOffice.getState;
@@ -97,6 +146,7 @@ export function isNarrow() {
 export function showPane(pane: Pane) {
   set({ sideOpen: true, pane });
   if (pane === "chat") markRead(get().activeTab);
+  if (pane === "activity") set({ activityUnread: 0 });
 }
 export function togglePane(pane: Pane) {
   const s = get();
@@ -190,9 +240,13 @@ export function systemLine(text: string) {
 
 // ---------- toasts ----------
 let toastId = 0;
-export function toast(t: Omit<Toast, "id">, ms = 5000) {
-  if (get().me?.status === "focus") return;
+export function toast(t: Omit<Toast, "id">, ms = 5000, log = true) {
   const id = ++toastId;
+  if (log) {
+    const seen = get().sideOpen && get().pane === "activity";
+    set((s) => ({ activity: [{ id, title: t.title, body: t.body, avatar: t.avatar, ts: Date.now() }, ...s.activity].slice(0, 50), activityUnread: seen ? 0 : s.activityUnread + 1 }));
+  }
+  if (get().me?.status === "focus") return;
   set((s) => ({ toasts: [...s.toasts.slice(-3), { ...t, id }] }));
   setTimeout(() => dismissToast(id), ms);
 }
@@ -261,7 +315,7 @@ export const uiBridge = {
       tabs: has ? st.tabs.map((t) => (t.key === "room" ? tab : t)) : [st.tabs[0], tab, ...st.tabs.slice(1)],
       activeTab: st.activeTab === "office" || st.activeTab === "room" ? "room" : st.activeTab,
     }));
-    toast({ title: "You entered " + roomName(room), body: "Only people in this room see its chat.", action: { label: "Open room chat", run: () => openChat("room") } }, 3500);
+    toast({ title: "You entered " + roomName(room), body: "Only people in this room see its chat and hear you.", action: { label: "Open room chat", run: () => openChat("room") } }, 3500, false);
   },
   wave: (msg: { from: string; name: string }) => {
     const p = get().people.find((x) => x.id === msg.from);
@@ -273,4 +327,14 @@ export const uiBridge = {
     setTimeout(() => get().flashId === id && set({ flashId: null }), 1600);
   },
   promptStatus: (text: string, err: boolean) => set({ prompt: { text, err } }),
+  setZoom: (zoom: number) => set({ zoom }),
+  setPlace: (place: string) => set({ place }),
+  setNearby: (nearby: string[]) => {
+    set({ nearby });
+    rtcHooks.nearby?.(nearby);
+  },
+  rtc: (from: string, data: unknown) => rtcHooks.signal?.(from, data),
 };
+
+// the media layer (lib/rtc.ts) plugs in here
+export const rtcHooks: { nearby?: (ids: string[]) => void; signal?: (from: string, data: unknown) => void } = {};

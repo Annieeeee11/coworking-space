@@ -7,8 +7,32 @@ export function createGame(cv, { backend = '', ui }) {
 const cleanups = [];
 const listen = (t, ev, fn, o) => { t.addEventListener(ev, fn, o); cleanups.push(() => t.removeEventListener(ev, fn, o)); };
 
-const W = 480, H = 270;
+const W = 960, H = 620, BW = 900, BH = 540; // world, and the building inside it
 const ctx = cv.getContext('2d');
+// camera: the canvas is a window onto the world, sized to its box in world pixels
+const ZOOMS = [1, 1.5, 2, 2.5, 3, 4];
+let zoomIdx = -1, camX = 0, camY = 0, camReady = false, viewW = 480, viewH = 270;
+function fitCanvas() {
+  const r = cv.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  if (zoomIdx < 0) { zoomIdx = ZOOMS.length - 1; while (zoomIdx > 0 && r.width / ZOOMS[zoomIdx] < 480) zoomIdx--; ui.setZoom && ui.setZoom(ZOOMS[zoomIdx]); }
+  const z = ZOOMS[zoomIdx];
+  viewW = Math.min(W, Math.ceil(r.width / z)); viewH = Math.min(H, Math.ceil(r.height / z));
+  if (cv.width !== viewW || cv.height !== viewH) { cv.width = viewW; cv.height = viewH; }
+}
+function setZoom(d) { if (zoomIdx < 0) return; zoomIdx = Math.max(0, Math.min(ZOOMS.length - 1, zoomIdx + d)); fitCanvas(); ui.setZoom && ui.setZoom(ZOOMS[zoomIdx]); }
+let follow = true, panTarget = null;
+function updateCamera(dt) {
+  fitCanvas();
+  let tx, ty;
+  if (panTarget) { tx = panTarget.x; ty = panTarget.y; }
+  else if (me && follow) { tx = me.x; ty = me.y - 8; }
+  else { tx = 240; ty = 150; }
+  const gx = Math.max(0, Math.min(W - viewW, tx - viewW / 2)), gy = Math.max(0, Math.min(H - viewH, ty - viewH / 2));
+  if (!camReady) { camX = gx; camY = gy; camReady = true; }
+  else { const k = 1 - Math.exp(-dt * 6); camX += (gx - camX) * k; camY += (gy - camY) * k; }
+}
+const toWorld = (e) => { const r = cv.getBoundingClientRect(); return { x: Math.round(camX) + (e.clientX - r.left) * cv.width / r.width, y: Math.round(camY) + (e.clientY - r.top) * cv.height / r.height }; };
 const INK = '#2a2233';
 const SLEEP_MS = 15 * 60 * 1000;
 const DOOR = { x: 266, y: 36 };
@@ -136,7 +160,8 @@ function applyRooms(list) {
 const lamps = [[100, 80], [380, 80], [100, 150], [241, 104], [262, 214], [390, 212], [100, 222], [450, 160], [207, 176]];
 
 // obstacles (walls + furniture)
-block(0, 0, W, 32);
+block(0, 0, BW, 32);
+block(BW - 4, 0, W - BW + 4, H); block(0, BH - 4, W, H - BH + 4); // outer walls and outside
 for (let x = 256; x < 276; x++) blocked[Math.floor(31 / CELL) * GW + Math.floor(x / CELL)] = 0; // doorway
 for (const d of desks) block(d.x, d.y, 24, 12);
 block(196, 30, 56, 14); block(280, 30, 12, 14);            // counter, cooler
@@ -147,7 +172,51 @@ block(360, 200, 60, 24);                                   // ping pong
 block(434, 128, 32, 14);                                   // bookshelf
 block(442, 226, 16, 14);                                   // arcade
 const plants = [[192, 44, 0], [292, 128, 1], [464, 256, 2], [356, 256, 0], [6, 120, 1], [192, 120, 2], [470, 124, 0], [24, 256, 2], [176, 256, 1], [324, 186, 1]];
+// east wing, south wing, garden
+plants.push([492, 128, 0], [892, 128, 2], [702, 140, 1], [892, 260, 0], [290, 296, 2], [586, 296, 1], [292, 528, 0], [580, 528, 2], [892, 300, 1], [8, 296, 0]);
 for (const [x, y] of plants) block(x - 4, y - 8, 8, 8);
+block(540, 188, 120, 24); block(570, 150, 60, 10);                  // media room table, screen
+for (const bx of [714, 774, 834]) block(bx + 8, 162, 38, 10);       // booth desks
+block(100, 312, 90, 10);                                            // town hall screen
+for (const ry of [372, 396, 420]) { block(30, ry, 96, 8); block(162, ry, 104, 8); } // seat rows
+block(20, 464, 104, 12); block(170, 464, 104, 12);                  // library shelves
+block(40, 498, 40, 14); block(214, 498, 40, 14);                    // reading tables
+block(392, 398, 64, 20);                                            // coffee table
+block(320, 330, 40, 14); block(512, 330, 40, 14);                   // shelves
+block(380, 356, 92, 11); block(380, 446, 92, 11);                   // couches
+block(612, 312, 160, 14); block(800, 308, 22, 18);                  // cafe counter, fridge
+for (const tx of [650, 720, 790, 860]) block(tx - 9, 363, 18, 10);  // cafe tables
+block(664, 462, 76, 36);                                            // pond
+block(796, 448, 40, 8); block(796, 500, 40, 8);                     // benches
+for (const [tx, ty] of [[612, 432], [872, 432], [612, 520], [872, 520]]) block(tx - 5, ty - 6, 10, 6); // garden trees
+spots.push(
+  ...[632, 652, 672, 692].map((x) => ({ x, y: 334, dir: 'up', pose: 'stand', word: 'coffee', prop: 'mug', owner: null })),
+  ...[650, 720, 790].flatMap((x) => [{ x: x - 14, y: 370, dir: 'right', pose: 'sit', word: 'chatting', owner: null }, { x: x + 14, y: 370, dir: 'left', pose: 'sit', word: 'chatting', owner: null }]),
+  ...[396, 414, 432, 450].map((x) => ({ x, y: 369, dir: 'down', pose: 'sit', word: 'lounging', owner: null })),
+  ...[396, 414, 432, 450].map((x) => ({ x, y: 443, dir: 'up', pose: 'sit', word: 'lounging', owner: null })),
+  { x: 360, y: 412, dir: 'right', pose: 'sit', word: 'chilling', owner: null }, { x: 492, y: 412, dir: 'left', pose: 'sit', word: 'chilling', owner: null },
+  { x: 340, y: 348, dir: 'up', pose: 'stand', word: 'reading', owner: null }, { x: 532, y: 348, dir: 'up', pose: 'stand', word: 'reading', owner: null },
+);
+labels.push({ x: 694, y: 40, t: 'team desks' }, { x: 436, y: 316, t: 'central couches' }, { x: 692, y: 302, t: 'café' });
+lamps.push([600, 80], [800, 80], [600, 200], [800, 230], [147, 380], [147, 495], [436, 420], [740, 360], [740, 470], [240, 285], [700, 285]);
+// named areas, for "where am I" and search
+const AREAS = [
+  { id: 'agent-floor', name: 'Agent floor', x: 0, y: 30, w: 480, h: 240 },
+  { id: 'team-desks', name: 'Team desks', x: 480, y: 30, w: 420, h: 112 },
+  { id: 'couches', name: 'Central couches', x: 290, y: 300, w: 296, h: 236 },
+  { id: 'cafe', name: 'Café', x: 590, y: 296, w: 306, h: 114 },
+  { id: 'hall', name: 'Hallway', x: 0, y: 264, w: 900, h: 40 },
+];
+const areaAt = (x, y) => AREAS.find((a) => x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h) || null;
+
+// personal desks for people (geometry from the server)
+let PDESKS = [];
+function applyDesks(list) {
+  if (PDESKS.length || !list || !list.length) return;
+  PDESKS = list.map((d, i) => ({ x: d.x, y: d.y, seat: { x: d.x + 12, y: d.y + 22 }, prop: hash('desk' + i) % 6, i }));
+  for (const d of PDESKS) block(d.x, d.y, 24, 12);
+  bakedBucket = -1;
+}
 
 // ---------- pathfinding (A* on a 6px grid) ----------
 function cellOf(x, y) { return [Math.max(0, Math.min(GW - 1, Math.floor(x / CELL))), Math.max(0, Math.min(GH - 1, Math.floor(y / CELL)))]; }
@@ -164,13 +233,16 @@ function findPath(x0, y0, x1, y1) {
   const N = GW * GH, start = sy * GW + sx, goal = ty * GW + tx;
   if (start === goal) return [];
   const g = new Float32Array(N).fill(Infinity), came = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
-  const open = [start]; g[start] = 0;
   const hf = (i) => { const dx = Math.abs((i % GW) - tx), dy = Math.abs(((i / GW) | 0) - ty); return dx + dy + (Math.SQRT2 - 2) * Math.min(dx, dy); };
-  const f = new Float32Array(N).fill(Infinity); f[start] = hf(start);
+  const f = new Float32Array(N).fill(Infinity); g[start] = 0; f[start] = hf(start);
+  // binary min-heap of cell indexes keyed by f
+  const heap = [start];
+  const push = (v) => { heap.push(v); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (f[heap[p]] <= f[heap[i]]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && f[heap[l]] < f[heap[m]]) m = l; if (r < heap.length && f[heap[r]] < f[heap[m]]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
   let guard = 0;
-  while (open.length && guard++ < 6000) {
-    let bi = 0; for (let i = 1; i < open.length; i++) if (f[open[i]] < f[open[bi]]) bi = i;
-    const cur = open[bi]; open[bi] = open[open.length - 1]; open.pop();
+  while (heap.length && guard++ < N) {
+    const cur = pop();
+    if (closed[cur]) continue;
     if (cur === goal) break;
     closed[cur] = 1;
     const cx = cur % GW, cy = (cur / GW) | 0;
@@ -182,7 +254,7 @@ function findPath(x0, y0, x1, y1) {
       if (blocked[ni] || closed[ni]) continue;
       if (dx && dy && (blocked[cy * GW + nx] || blocked[ny * GW + cx])) continue;
       const ng = g[cur] + (dx && dy ? Math.SQRT2 : 1);
-      if (ng < g[ni]) { if (g[ni] === Infinity) open.push(ni); g[ni] = ng; f[ni] = ng + hf(ni); came[ni] = cur; }
+      if (ng < g[ni]) { g[ni] = ng; f[ni] = ng + hf(ni); came[ni] = cur; push(ni); }
     }
   }
   if (came[goal] === -1) return [];
@@ -352,8 +424,12 @@ function bakeMap(hour) {
   const noiseR = rng(42);
   const shadow = (x, y, w, h) => R(x + 1, y + h, w, 2, '#0000001f');
 
+  // outside: grass with tufts
+  const grassR = rng(7);
+  for (let y = 0; y < H; y += 8) for (let x = 0; x < W; x += 8) R(x, y, 8, 8, ((x + y) / 8) % 2 ? '#7cb465' : '#78af61');
+  for (let i = 0; i < 900; i++) R(Math.floor(grassR() * W), Math.floor(grassR() * H), 1, 2, grassR() < 0.5 ? '#6a9f55' : '#93c77a');
   // floor: warm tiles with speckle and grout
-  for (let y = 30; y < H; y += 16) for (let x = 0; x < W; x += 16) {
+  for (let y = 30; y < BH; y += 16) for (let x = 0; x < BW; x += 16) {
     R(x, y, 16, 16, ((x + y) / 16) % 2 ? '#efe4d0' : '#ebdfc8');
     R(x, y + 15, 16, 1, '#ddcfb6'); R(x + 15, y, 1, 16, '#ddcfb6'); R(x, y, 15, 1, '#f5ecdc');
     for (let k = 0; k < 3; k++) R(x + Math.floor(noiseR() * 14), y + 1 + Math.floor(noiseR() * 13), 1, 1, '#e2d5bd');
@@ -382,11 +458,15 @@ function bakeMap(hour) {
   for (let a = 0; a < 16; a++) R(Math.round(241 + Math.cos(a / 16 * 6.283) * 26), Math.round(104 + Math.sin(a / 16 * 6.283) * 14.5), 1, 1, '#fff1d0');
 
   // wall: ceiling band, upper wall, wainscot, baseboard
-  R(0, 0, W, 4, '#26283a'); R(0, 4, W, 16, '#5c6188'); R(0, 20, W, 8, '#4d527a');
-  for (let x = 0; x < W; x += 12) R(x, 20, 1, 8, '#43476c');
-  R(0, 19, W, 1, '#6d73a0'); R(0, 28, W, 3, '#3a3c56'); R(0, 30, W, 1, '#2e3046');
+  R(0, 0, BW, 4, '#26283a'); R(0, 4, BW, 16, '#5c6188'); R(0, 20, BW, 8, '#4d527a');
+  for (let x = 0; x < BW; x += 12) R(x, 20, 1, 8, '#43476c');
+  R(0, 19, BW, 1, '#6d73a0'); R(0, 28, BW, 3, '#3a3c56'); R(0, 30, BW, 1, '#2e3046');
+  // outer walls: east and south
+  R(BW - 4, 0, 4, BH, '#4d527a'); R(BW - 4, 0, 1, BH, '#6d73a0'); R(BW, 0, 2, BH + 2, '#00000033');
+  R(0, BH - 4, BW, 4, '#4d527a'); R(0, BH - 4, BW, 1, '#6d73a0'); R(0, BH, BW + 2, 2, '#00000033');
+  for (let x = 40; x < BW - 40; x += 70) { R(x, BH - 3, 26, 2, '#a9c9ea'); }
   const [skyA, skyB] = skyColor(hour), stars = rng(99);
-  for (const wx of [14, 50, 86, 122, 158, 300, 336, 372, 408, 444]) {
+  for (const wx of [14, 50, 86, 122, 158, 300, 336, 372, 408, 444, 504, 540, 576, 612, 648, 720, 756, 792, 828, 864]) {
     R(wx - 1, 6, 28, 15, '#c8a46a'); R(wx, 7, 26, 6, skyA); R(wx, 13, 26, 6, skyB);
     if (hour < 5 || hour >= 21) { for (let s = 0; s < 3; s++) R(wx + 1 + Math.floor(stars() * 24), 8 + Math.floor(stars() * 9), 1, 1, '#fff'); if (wx === 372) { R(wx + 18, 9, 4, 4, '#f4efd0'); R(wx + 19, 9, 3, 3, skyA); } }
     else if (hour >= 7 && hour < 17) { R(wx + 2, 9, 6, 2, '#ffffffaa'); R(wx + 16, 14, 7, 2, '#ffffff88'); }
@@ -425,8 +505,10 @@ function bakeMap(hour) {
   // water cooler
   R(282, 19, 8, 12, '#8fd3f5'); R(283, 20, 3, 7, '#c4ecff'); R(282, 19, 8, 1, '#6fb9e0'); R(281, 31, 10, 13, '#e8eef4'); R(281, 31, 10, 1, '#ffffff'); R(283, 35, 2, 2, '#6b8ff0'); R(287, 35, 2, 2, '#e0697a'); shadow(281, 31, 10, 13);
 
+  // team floor rug under the people desks
+  checker(494, 38, 396, 80, '#a7b3c9', '#9fabc1', '#8592ab', '#c0cadb');
   // desks + chairs
-  for (const d of desks) {
+  for (const d of [...desks, ...PDESKS]) {
     const { x, y } = d, s = d.seat;
     // chair: star base, seat, back, armrests
     R(s.x - 4, s.y + 1, 8, 1, '#22252e'); R(s.x - 5, s.y + 1, 1, 1, '#555b6a'); R(s.x + 4, s.y + 1, 1, 1, '#555b6a'); R(s.x, s.y + 2, 1, 1, '#555b6a');
@@ -497,6 +579,8 @@ function bakeMap(hour) {
     R(tx + 4, ty + 4, 6, 4, '#cfd3dc'); R(tx + 5, ty + 5, 4, 2, hx === 12 ? '#6b8ff0' : '#e0697a'); R(tx + 24, ty + 3, 5, 5, '#f8f8f8'); R(tx + 25, ty + 4, 3, 1, '#999'); R(tx + 16, ty + 5, 2, 3, '#bfe8ff');
     R(hx + 66, 134, 14, 10, '#2d3140'); R(hx + 67, 135, 12, 7, hx === 12 ? '#3b5a8f' : '#5a3b6f'); R(hx + 68, 136, 6, 1, '#9fd3f5'); R(hx + 68, 138, 9, 1, '#f2b544'); R(hx + 72, 144, 2, 2, '#22252e');
   }
+  bakeWings(g, R, shadow, checker, couch);
+
   // room walls with door gaps and mats
   for (const r of ROOMS) {
     const wallC = '#6b7099', hi = '#9aa0c8', lo = '#474b6e';
@@ -525,6 +609,86 @@ function bakeMap(hour) {
     if (kind === 1) { for (let i = -3; i <= 3; i += 2) { R(x + i, y - 14 + Math.abs(i), 1, 10 - Math.abs(i), '#3f8f4a'); R(x + i, y - 14 + Math.abs(i), 1, 2, '#9bd36a'); } }
     if (kind === 2) { R(x - 6, y - 11, 5, 5, '#2f9e4f'); R(x + 1, y - 13, 5, 6, '#3fa34d'); R(x - 2, y - 15, 4, 5, '#4cb85c'); R(x - 4, y - 9, 1, 1, '#eef'); R(x + 3, y - 11, 1, 1, '#eef'); R(x - 1, y - 7, 1, 3, '#2e7d32'); }
   }
+}
+
+// The east and south wings, the garden and the trees outside. Drawn in code
+// like everything else; coordinates match rooms.go on the server.
+function bakeWings(g, R, shadow, checker, couch) {
+  const ellipse = (x, y, rx, ry, c) => { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); };
+  const chair = (x, y, c = '#3b4252') => { R(x - 4, y, 8, 6, c); R(x - 3, y + 1, 6, 2, '#ffffff22'); };
+  const shelf = (x, y, w) => {
+    shadow(x, y, w, 12); R(x, y, w, 12, '#8a5a3a'); R(x, y, w, 1, '#a8704a'); R(x, y + 6, w, 1, '#6e4630');
+    const cols = ['#e0697a', '#6b8ff0', '#58b38a', '#f2b544', '#9a72d8', '#4fb6c9', '#ef8a4a', '#d9d2c3'];
+    for (let i = 0; i * 4 + 3 < w; i++) { R(x + 2 + i * 4, y + 1, 3, 5, cols[(i * 3 + x) % cols.length]); R(x + 2 + i * 4, y + 7, 3, 4, cols[(i * 5 + x + 1) % cols.length]); }
+  };
+  const tree = (x, y, big) => {
+    const r = big ? 12 : 8;
+    ellipse(x, y + 2, r, r * 0.4, '#00000026');
+    R(x - 2, y - 6, 4, 8, '#7a5236');
+    ellipse(x, y - r - 4, r, r, '#3f8f4a'); ellipse(x - r * 0.4, y - r - 7, r * 0.6, r * 0.6, '#4fa75a'); ellipse(x + r * 0.35, y - r - 2, r * 0.5, r * 0.5, '#357d40');
+    R(x - 3, y - r * 2 - 1, 3, 2, '#7cc786');
+  };
+  const pine = (x, y) => { ellipse(x, y + 1, 7, 2.5, '#00000026'); R(x - 1, y - 4, 3, 5, '#6b4630'); for (let i = 0; i < 3; i++) { g.fillStyle = ['#2f6f3a', '#3a8045', '#46924f'][i]; g.beginPath(); g.moveTo(x, y - 22 + i * 5); g.lineTo(x - 8 + i, y - 6 + i * 2 - 4); g.lineTo(x + 8 - i, y - 6 + i * 2 - 4); g.fill(); } };
+  const bench = (x, y, w) => { shadow(x, y, w, 6); R(x, y, w, 6, '#a8703f'); R(x, y, w, 2, '#c48c59'); R(x + 2, y + 6, 2, 2, '#5a3a22'); R(x + w - 4, y + 6, 2, 2, '#5a3a22'); };
+  const flowers = (x, y, n, seed) => { const fr = rng(seed); for (let i = 0; i < n; i++) { const fx = x + Math.floor(fr() * 24), fy = y + Math.floor(fr() * 10); R(fx, fy + 1, 1, 2, '#3f8f4a'); R(fx, fy, 1, 1, ['#ff8bd0', '#ffd25e', '#ffffff', '#b59bff'][i % 4]); } };
+
+  // --- east wing: media room
+  checker(510, 156, 180, 102, '#c9b8d8', '#c1b0d0', '#a593b8', '#ddd0ea');
+  R(570, 150, 60, 10, '#2d3140'); R(571, 151, 58, 7, '#3b5a8f'); R(574, 153, 20, 1, '#9fd3f5'); R(574, 155, 30, 1, '#f2b544'); R(610, 153, 14, 4, '#58b38a');
+  for (let i = 0; i < 6; i++) { chair(550 + i * 20, 180); chair(550 + i * 20, 214); }
+  shadow(540, 188, 120, 24); R(540, 188, 120, 24, '#efe9de'); R(540, 188, 120, 3, '#ffffff'); R(540, 210, 120, 2, '#c9c0b0');
+  for (let i = 0; i < 4; i++) { R(552 + i * 28, 194, 9, 6, '#cfd3dc'); R(553 + i * 28, 195, 7, 4, ['#6b8ff0', '#58b38a', '#e0697a', '#9a72d8'][i]); }
+  R(598, 201, 4, 4, '#4caf50'); R(616, 202, 3, 3, '#bfe8ff');
+  // focus booths: a small desk, chair and lamp each
+  for (const bx of [714, 774, 834]) {
+    checker(bx + 4, 156, 46, 50, '#c7d6cf', '#bfcec7', '#a3b8ae');
+    shadow(bx + 8, 162, 38, 10); R(bx + 8, 162, 38, 10, '#f5f4f8'); R(bx + 8, 170, 38, 2, '#c9cad6');
+    R(bx + 20, 162, 9, 6, '#2d3140'); R(bx + 21, 163, 7, 4, '#3b4763'); R(bx + 38, 160, 1, 6, '#555'); R(bx + 36, 159, 5, 2, '#f2d27a');
+    chair(bx + 25, 176);
+  }
+  // printer corner
+  R(716, 226, 18, 12, '#d8dde5'); R(716, 226, 18, 3, '#eef1f5'); R(719, 230, 12, 2, '#3b4252'); R(720, 222, 10, 4, '#ffffff'); shadow(716, 226, 18, 12);
+
+  // --- south wing: town hall
+  checker(18, 318, 258, 120, '#b65f63', '#ad575b', '#8c4146', '#cf7a7e');
+  R(24, 318, 246, 26, '#a8703f'); R(24, 318, 246, 3, '#c48c59'); R(24, 343, 246, 2, '#7a4f2c'); // stage
+  R(100, 312, 90, 10, '#2d3140'); R(101, 313, 88, 8, '#3b5a8f'); R(106, 315, 34, 1, '#9fd3f5'); R(106, 317, 50, 1, '#f2b544'); R(160, 315, 22, 4, '#58b38a');
+  R(140, 330, 10, 10, '#5a3a22'); R(141, 330, 8, 2, '#7a5236'); R(144, 326, 2, 4, '#888'); // podium + mic
+  for (const ry of [372, 396, 420]) for (let i = 0; i < 5; i++) { chair(38 + i * 20, ry, '#4a3a6a'); chair(170 + i * 21, ry, '#4a3a6a'); }
+  // library
+  checker(18, 462, 258, 68, '#c9b99a', '#c1b192', '#a39274', '#ddd0b5');
+  shelf(20, 464, 104); shelf(170, 464, 104);
+  for (const tx of [40, 214]) { shadow(tx, 498, 40, 14); R(tx, 498, 40, 14, '#b07a4a'); R(tx, 498, 40, 3, '#c48c59'); R(tx + 6, 502, 8, 5, '#f8f8f8'); R(tx + 26, 501, 6, 6, '#e0697a'); chair(tx + 10, 514, '#6b4f3a'); chair(tx + 30, 514, '#6b4f3a'); }
+  R(140, 494, 14, 12, '#8a5a6a'); R(141, 495, 12, 5, '#a8708a'); // armchair
+  // central couches
+  checker(310, 340, 252, 176, '#8fb3c9', '#87abc1', '#6f93ab', '#a9c9dc');
+  shelf(320, 330, 40); shelf(512, 330, 40);
+  couch(380, 356, 92, true); couch(380, 446, 92, false);
+  shadow(392, 398, 64, 20); R(392, 398, 64, 20, '#c98d58'); R(393, 399, 62, 4, '#dba26c'); R(392, 417, 64, 1, '#a8703f');
+  R(400, 404, 4, 4, '#ffffff'); R(420, 403, 12, 8, '#9fd3f5'); R(421, 404, 10, 6, '#6b8ff0'); R(440, 405, 5, 5, '#e0697a'); R(441, 404, 3, 1, '#4caf50');
+  ellipse(360, 412, 8, 6, '#4a86c8'); ellipse(360, 411, 7, 5, '#5aa0e6'); ellipse(492, 412, 8, 6, '#c85584'); ellipse(492, 411, 7, 5, '#e66a9a');
+  ellipse(436, 486, 10, 6, '#e6c34a'); ellipse(436, 485, 9, 5, '#f2d76a'); // pouf
+  // café: counter, coffee machine, fridge, round tables
+  shadow(612, 312, 160, 14); R(612, 312, 160, 14, '#d8d2c6'); R(612, 312, 160, 3, '#efe9de'); R(612, 324, 160, 2, '#b9b2a4');
+  R(620, 302, 12, 12, '#3a3a44'); R(621, 303, 10, 4, '#4b4b58'); R(626, 305, 2, 1, '#ff6b6b'); R(623, 310, 5, 2, '#7a4a2a');
+  for (let i = 0; i < 6; i++) R(640 + i * 6, 314, 3, 4, ['#ffffff', '#f2b544', '#6b8ff0'][i % 3]);
+  R(700, 306, 30, 8, '#e8d9b8'); for (let i = 0; i < 5; i++) ellipse(706 + i * 5, 309, 2, 2, ['#c98d58', '#e0697a', '#f2d27a'][i % 3]); // pastries
+  R(800, 308, 22, 18, '#dfe6ec'); R(800, 308, 22, 1, '#f4f8fb'); R(819, 312, 1, 10, '#9aa5b1');
+  for (const tx of [650, 720, 790, 860]) { chair(tx - 14, 366, '#6b4f3a'); chair(tx + 14, 366, '#6b4f3a'); ellipse(tx, 368, 9, 5, '#c98d58'); ellipse(tx, 367, 8, 4, '#dba26c'); R(tx - 1, 365, 3, 3, '#ffffff'); }
+  // garden: grass, stone path, pond with fish, benches, trees and flowers
+  for (let y = 420; y < 530; y += 8) for (let x = 598; x < 884; x += 8) R(x, y, 8, 8, ((x + y) / 8) % 2 ? '#86bd6c' : '#82b868');
+  for (let y = 420; y < 456; y += 9) { R(728, y, 10, 7, '#c9c2b3'); R(742, y + 3, 9, 6, '#d6cfc0'); }
+  ellipse(702, 480, 40, 21, '#8a8a8a'); ellipse(702, 480, 37, 19, '#4fa3c8'); ellipse(702, 479, 32, 15, '#5fb8dc');
+  for (const [fx, fy, c] of [[690, 476, '#ff8a3d'], [712, 484, '#ffffff'], [706, 472, '#ff8a3d']]) { R(fx, fy, 4, 2, c); R(fx + 4, fy - 1, 1, 4, c); }
+  for (let a = 0; a < 18; a++) R(Math.round(702 + Math.cos(a / 18 * 6.283) * 39), Math.round(480 + Math.sin(a / 18 * 6.283) * 20), 3, 2, a % 2 ? '#9b9b9b' : '#b3b3b3');
+  ellipse(684, 488, 5, 3, '#3f8f4a'); ellipse(722, 474, 4, 2, '#3f8f4a'); // lily pads
+  bench(796, 448, 40); bench(796, 500, 40);
+  for (const [tx, ty] of [[612, 432], [872, 432], [612, 520], [872, 520]]) tree(tx, ty, false);
+  flowers(630, 450, 10, 3); flowers(640, 500, 10, 4); flowers(760, 470, 8, 5); flowers(850, 470, 8, 6);
+  // outside: trees all round the building
+  const tr = rng(11);
+  for (let y = 40; y < H; y += 46) { tree(918 + Math.floor(tr() * 12), y + Math.floor(tr() * 10), tr() < 0.4); if (tr() < 0.6) pine(944, y + 24); }
+  for (let x = 20; x < BW; x += 54) { if (tr() < 0.7) tree(x + Math.floor(tr() * 20), 580 + Math.floor(tr() * 16), tr() < 0.4); if (tr() < 0.5) pine(x + 30, 608); }
 }
 
 // ---------- world state ----------
@@ -711,7 +875,7 @@ function homeSpot() {
 function newPerson(p) {
   const look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple;
   const x = p.x || DOOR.x, y = p.y || DOOR.y;
-  return { id: p.id, name: p.name, look, x, y, tx: x, ty: y, dir: p.dir || 'down', walkT: 0, pose: 'stand', bubble: null, emote: null, pendingVisit: null, status: p.status || 'active', room: p.room || '', pingUntil: 0 };
+  return { id: p.id, name: p.name, look, x, y, tx: x, ty: y, dir: p.dir || 'down', walkT: 0, pose: 'stand', bubble: null, emote: null, pendingVisit: null, status: p.status || 'active', room: p.room || '', pingUntil: 0, desk: p.desk ?? -1, mic: !!p.mic, cam: !!p.cam };
 }
 function reconcilePeople(list) {
   const seen = new Set();
@@ -720,11 +884,18 @@ function reconcilePeople(list) {
     seen.add(p.id);
     const cur = people.get(p.id);
     if (!cur) { people.set(p.id, newPerson(p)); }
-    else { cur.name = p.name; cur.look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple; cur.status = p.status || 'active'; cur.room = p.room || ''; }
+    else { cur.name = p.name; cur.look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple; cur.status = p.status || 'active'; cur.room = p.room || ''; cur.desk = p.desk ?? -1; cur.mic = !!p.mic; cur.cam = !!p.cam; }
   }
   for (const id of [...people.keys()]) if (!seen.has(id)) people.delete(id);
   const mine = list.find((p) => p.id === selfId);
-  if (mine) myRoom = mine.room || '';
+  if (mine) {
+    myRoom = mine.room || '';
+    myDesk = mine.desk ?? -1;
+    if (wantDesk && me) { // the server put us at our desk: jump there
+      wantDesk = false;
+      if (myDesk >= 0) { me.x = mine.x; me.y = mine.y; me.path = []; me.final = null; me.arrived = true; me.dir = 'up'; camReady = false; }
+    }
+  }
   publishPeople(); publishMe();
 }
 function updateOther(p, dt, now) {
@@ -768,7 +939,7 @@ function updateMe(dt, now) {
     const len = Math.hypot(kx, ky), sx = kx / len * PLAYER_SPEED * dt, sy = ky / len * PLAYER_SPEED * dt;
     if (!isBlocked(me.x + sx, me.y)) me.x += sx;
     if (!isBlocked(me.x, me.y + sy)) me.y += sy;
-    me.x = Math.max(4, Math.min(W - 4, me.x)); me.y = Math.max(33, Math.min(H - 3, me.y));
+    me.x = Math.max(4, Math.min(BW - 4, me.x)); me.y = Math.max(33, Math.min(BH - 4, me.y));
     me.dir = Math.abs(kx) > Math.abs(ky) ? (kx > 0 ? 'right' : 'left') : (ky > 0 ? 'down' : 'up');
     me.walkT += dt; moving = true;
   } else {
@@ -817,15 +988,18 @@ function connect() {
   ws.onopen = () => { retry = 500; ui.setConnected(true); if (me) sendJoin(); };
   ws.onclose = () => { ui.setConnected(false); if (!stopped) setTimeout(connect, retry); retry = Math.min(retry * 2, 8000); };
 }
-function sendJoin() { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'join', name: me.name, look: me.lookName, x: me.x, y: me.y, key: myKey(), status: myStatus })); }
+let wantDesk = true; // the first join of this page starts you at your desk
+function sendJoin() { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'join', name: me.name, look: me.lookName, x: me.x, y: me.y, key: myKey(), status: myStatus, desk: wantDesk })); }
 
-let firstHello = true;
+let firstHello = true, myDesk = -1, iceServers = null;
 function handle(msg) {
   const now = performance.now();
   switch (msg.type) {
     case 'hello':
       selfId = msg.self; mode = msg.mode || 'live'; policy = msg.policy || 'owner';
       applyRooms(msg.rooms);
+      applyDesks(msg.desks);
+      if (msg.ice) iceServers = msg.ice;
       setOwners(msg.owners || []);
       setRepo(msg.repo);
       if (me) me.id = selfId;
@@ -846,6 +1020,7 @@ function handle(msg) {
     case 'room': onRoom(msg); break;
     case 'wave': onWave(msg); break;
     case 'chatError': ui.chatError(msg.error || 'not sent'); break;
+    case 'rtc': ui.rtc && ui.rtc(msg.from, msg.data); break;
     case 'pos': {
       if (msg.id === selfId) break;
       const p = people.get(msg.id); if (!p) break;
@@ -938,8 +1113,8 @@ function sendPrompt(text) {
 // canvas click → select an agent or visitor, find a person, or walk there
 ctx.font = 'bold 7px monospace';
 listen(cv, 'click', (e) => {
-  const r = cv.getBoundingClientRect();
-  const mx = (e.clientX - r.left) * W / r.width, my = (e.clientY - r.top) * H / r.height;
+  const { x: mx, y: my } = toWorld(e);
+  panTarget = null; follow = true;
   let best = null;
   for (const a of agents.values()) {
     if (a.leaving) continue;
@@ -971,6 +1146,9 @@ listen(window, 'keydown', (e) => {
   const k = e.key.toLowerCase();
   if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'w', 'a', 's', 'd'].includes(k)) { keys.add(k); e.preventDefault(); }
   if (k === 'm') setMuted(!muted);
+  if (k === '=' || k === '+') setZoom(1);
+  if (k === '-' || k === '_') setZoom(-1);
+  if (keys.size) { panTarget = null; follow = true; }
   if (EMOTES[k]) emote(EMOTES[k]);
 });
 listen(window, 'keyup', (e) => keys.delete(e.key.toLowerCase()));
@@ -1048,8 +1226,13 @@ function headURL(look) {
 }
 function fullURL(look) { const c = mk(16, 20); c.getContext('2d').drawImage(sprite(look, 'down', 'stand', 0), 0, 0); return c.toDataURL(); }
 function publishMe() { ui.setMe(me ? { id: selfId, name: me.name, lookName: me.lookName, avatar: headURL(me.look), status: myStatus, room: myRoom } : null); }
+let lastPeopleKey = '';
 function publishPeople() {
-  ui.setPeople([...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: headURL(p.look), status: p.status || 'active', room: p.room || '' })));
+  const list = [...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: headURL(p.look), status: p.status || 'active', room: p.room || '', mic: !!p.mic, cam: !!p.cam, place: placeAt(p.x, p.y) }));
+  const key = JSON.stringify(list.map((p) => [p.id, p.name, p.status, p.room, p.mic, p.cam, p.place, p.avatar.length]));
+  if (key === lastPeopleKey) return;
+  lastPeopleKey = key;
+  ui.setPeople(list);
 }
 function publishAgents() {
   const now = performance.now();
@@ -1154,8 +1337,13 @@ function frame(now) {
     if (v && !v.leaving && v.arrived && !v.bubble) v.bubble = { text: clipText(v.gh.action, 22), until: now + 3500 };
   }
 
+  updateCamera(dt);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(mapCanvas, 0, 0);
+  ctx.fillStyle = '#6fa75a'; ctx.fillRect(0, 0, cv.width, cv.height);
+  const cx = Math.round(camX), cy = Math.round(camY);
+  ctx.setTransform(1, 0, 0, 1, -cx, -cy);
+  ctx.drawImage(mapCanvas, cx, cy, viewW, viewH, cx, cy, viewW, viewH);
 
   // live details: clock hands, coffee steam, monitors, ping pong
   const d0 = new Date(), hh = fixedHour !== null ? fixedHour : d0.getHours() + d0.getMinutes() / 60, mm = d0.getMinutes() / 60;
@@ -1174,6 +1362,13 @@ function frame(now) {
         for (let i = 0; i < 3; i++) { ctx.fillStyle = pick2(r, ['#7ee787', '#79c0ff', '#ffa657', '#d2a8ff']); ctx.fillRect(sx + 1, sy + 1 + i, 1 + Math.floor(r() * (sw - 2)), 1); }
       } else if (a.mode === 'sleep') { ctx.fillStyle = '#2b3f73'; ctx.fillRect(sx, sy, sw, 4); ctx.fillStyle = '#9fb7ff'; ctx.fillRect(sx + 1 + Math.floor(now / 700) % (sw - 2), sy + 1 + Math.floor(now / 1100) % 2, 1, 1); }
     }
+  }
+  for (const p of [...people.values(), ...(me ? [me] : [])]) {
+    const i = p === me ? myDesk : p.desk, d = PDESKS[i];
+    if (!d || dist(p, d.seat) > 6) continue;
+    ctx.fillStyle = '#1e2433'; ctx.fillRect(d.x + 9, d.y + 1, 7, 4);
+    const r = rng(Math.floor(now / 400) + i);
+    for (let k = 0; k < 2; k++) { ctx.fillStyle = pick2(r, ['#7ee787', '#79c0ff', '#ffa657']); ctx.fillRect(d.x + 10, d.y + 2 + k, 1 + Math.floor(r() * 5), 1); }
   }
   const pongL = spots.find((s) => s.pong === 'L'), pongR = spots.find((s) => s.pong === 'R');
   const pa = pongL.owner && agents.get(pongL.owner), pb = pongR.owner && agents.get(pongR.owner);
@@ -1199,6 +1394,21 @@ function frame(now) {
   ctx.fillRect(444, 228, 12, 3);
 
   for (const l of labels) drawTag(l.x, l.y + 4, l.t, { bg: '#ffffffd0', fg: '#5b5f7a' });
+  if (PDESKS.length) {
+    const owner = new Map();
+    // no chip while its owner sits there: their name tag already says who it is
+    const seated = (p, i) => PDESKS[i] && dist(p, PDESKS[i].seat) < 8;
+    for (const p of people.values()) if (p.desk >= 0 && !seated(p, p.desk)) owner.set(p.desk, p.name);
+    if (me && myDesk >= 0 && !seated(me, myDesk)) owner.set(myDesk, 'your');
+    // short chips so neighbours don't overlap; the full "…'s desk" when you're close
+    for (const [i, n] of owner) {
+      const d = PDESKS[i]; if (!d) continue;
+      const close = me && dist(me, d.seat) < 34;
+      const short = [...n].length > 6 ? [...n].slice(0, 5).join('') + '…' : n;
+      const t = n === 'your' ? (close ? 'your desk' : 'you') : close ? tagText(n) + "'s desk" : short;
+      drawTag(d.x + 12, d.y - 2, t, n === 'your' ? { bg: '#1f6f45e0', fg: '#fff' } : { bg: '#ffffffd8', fg: '#4a4e66' });
+    }
+  }
   for (const r of ROOMS) {
     const n = (me && myRoom === r.id ? 1 : 0) + [...people.values()].filter((p) => p.room === r.id).length;
     const t = (r.label || r.name.toLowerCase()) + (n ? ' · ' + n : '');
@@ -1278,6 +1488,8 @@ function frame(now) {
         ctx.strokeStyle = '#f2b544'; ctx.globalAlpha = 1 - (t * 3 % 1); ctx.beginPath(); ctx.ellipse(x + 0.5, y + 0.5, r, r * 0.45, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
       }
       if (e.emote && e.emote.until > now) drawEmote(x, headY - 11, e.emote.e, now);
+      const lvl = self ? speakLevel(null) : speakLevel(e.id);
+      if (lvl > 0.04) { ctx.strokeStyle = '#3fb950'; ctx.globalAlpha = Math.min(1, lvl * 3); ctx.beginPath(); ctx.ellipse(x + 0.5, y + 0.5, 7 + lvl * 4, 3 + lvl * 1.5, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1; }
     }
   }
   for (const e of ents) {
@@ -1286,13 +1498,96 @@ function frame(now) {
   }
 
   if (!agents.size) drawTag(241, 150, mode === 'demo' ? 'starting demo…' : 'no live AO sessions yet: start one in AO', { bg: '#22232ee8' });
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (now > nextMini) { nextMini = now + 120; drawMinimap(); publishPlace(); publishNearby(); }
   requestAnimationFrame(loop);
 }
+
+// ---------- minimap, where am I, who is near ----------
+let miniCv = null, nextMini = 0;
+function attachMinimap(c) {
+  miniCv = c;
+  if (!c) return;
+  c.width = Math.round(W / 4); c.height = Math.round(H / 4);
+  listen(c, 'click', (e) => {
+    const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+    if (me && !isBlocked(x, y)) { goTo(me, x, y); follow = true; panTarget = null; }
+    else panTarget = { x, y };
+  });
+}
+function drawMinimap() {
+  if (!miniCv) return;
+  const m = miniCv.getContext('2d'), sx = miniCv.width / W, sy = miniCv.height / H;
+  m.imageSmoothingEnabled = true;
+  m.drawImage(mapCanvas, 0, 0, miniCv.width, miniCv.height);
+  m.fillStyle = 'rgba(20,22,40,0.18)'; m.fillRect(0, 0, miniCv.width, miniCv.height);
+  const dot = (x, y, c, r = 2) => { m.fillStyle = c; m.beginPath(); m.arc(x * sx, y * sy, r, 0, 7); m.fill(); };
+  for (const a of agents.values()) dot(a.x, a.y, ownerColor(a.bot.ownerId), 1.5);
+  for (const p of people.values()) dot(p.x, p.y, '#ffffff', 2);
+  if (me) { dot(me.x, me.y, '#ffffff', 3.2); dot(me.x, me.y, '#2f9e63', 2.2); }
+  m.strokeStyle = '#ffffffcc'; m.lineWidth = 1;
+  m.strokeRect(Math.round(camX * sx) + 0.5, Math.round(camY * sy) + 0.5, Math.round(viewW * sx), Math.round(viewH * sy));
+}
+let lastPlace = '';
+function placeAt(x, y) {
+  const r = ROOMS.find((q) => x > q.x && x < q.x + q.w && y > q.y && y < q.y + q.h);
+  if (r) return r.name;
+  const d = PDESKS.find((q) => Math.abs(x - q.seat.x) < 10 && Math.abs(y - q.seat.y) < 10);
+  if (d) { if (d.i === myDesk) return 'Your desk'; const o = [...people.values()].find((p) => p.desk === d.i); if (o) return o.name + "'s desk"; }
+  const a = areaAt(x, y);
+  return a ? a.name : 'Office';
+}
+function publishPlace() { if (!me) return; const p = placeAt(me.x, me.y); if (p !== lastPlace) { lastPlace = p; ui.setPlace && ui.setPlace(p); } }
+// Who you can hear: everyone in your room, or in the open office anyone within
+// NEAR px who is also in the open office. Rooms are private.
+const NEAR = 64;
+let lastNear = '';
+function nearbyIds() {
+  if (!me) return [];
+  const out = [];
+  for (const p of people.values()) {
+    const was = lastNear.split(',').includes(p.id); // a little slack so calls don't flicker at the edge
+    const d = Math.hypot(p.tx - me.x, p.ty - me.y); // latest reported spot, even when we aren't drawing
+    if (myRoom ? p.room === myRoom : !p.room && d < (was ? NEAR + 24 : NEAR)) out.push(p.id);
+  }
+  return out.sort();
+}
+function publishNearby() { const ids = nearbyIds(), k = ids.join(','); if (k !== lastNear) { lastNear = k; ui.setNearby && ui.setNearby(ids); } }
+// speaking levels, fed by the media layer
+const levels = new Map();
+function speakLevel(id) { return levels.get(id || 'me') || 0; }
+function setLevel(id, v) { levels.set(id || 'me', v); }
+function places() {
+  const out = ROOMS.map((r) => ({ id: 'room:' + r.id, name: r.name, kind: 'room' }));
+  for (const a of AREAS) out.push({ id: 'area:' + a.id, name: a.name, kind: 'area' });
+  if (myDesk >= 0) out.unshift({ id: 'desk', name: 'Your desk', kind: 'desk' });
+  return out;
+}
+function goToPlace(id) {
+  if (!me) return;
+  if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off');
+  follow = true; panTarget = null;
+  if (id === 'desk') { const d = PDESKS[myDesk]; if (d) goTo(me, d.seat.x, d.seat.y); return; }
+  if (id.startsWith('room:')) return walkToRoom(id.slice(5));
+  if (id.startsWith('area:')) { const a = AREAS.find((q) => q.id === id.slice(5)); if (a) { const c = freeNear(a.x + a.w / 2, a.y + a.h / 2); goTo(me, c.x, c.y); } }
+}
+function freeNear(x, y) {
+  for (let r = 0; r < 60; r += 6) for (let k = 0; k < 8; k++) { const px = x + Math.cos(k / 8 * 6.283) * r, py = y + Math.sin(k / 8 * 6.283) * r; if (!isBlocked(px, py)) return { x: px, y: py }; }
+  return { x, y };
+}
+function sendSignal(to, data) { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'rtc', to, data })); }
+function setMedia(mic, cam) { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'media', mic, cam })); mediaState = { mic, cam }; }
+let mediaState = { mic: false, cam: false };
+
+// set localStorage cw.debug=1 to inspect the engine from the console
+if (localStorage.getItem('cw.debug')) window.__cw = () => ({ me: me && { x: me.x, y: me.y, path: me.path.length, final: me.final, arrived: me.arrived, visit: me.visit && me.visit.phase }, keys: [...keys], cam: [camX, camY, viewW, viewH], myDesk, myRoom, blockedAtMe: me && isBlocked(me.x, me.y), pathTo: (x, y) => findPath(me.x, me.y, x, y).length });
 
 // ---------- boot ----------
 let stopped = false;
 function loop(now) { if (stopped) return; frame(now); }
-const tick = setInterval(publishAgents, 1000);
+// timers keep running in a background tab (animation frames don't), so calls
+// still connect when someone walks up while you're in another tab
+const tick = setInterval(() => { publishAgents(); publishPeople(); publishNearby(); }, 1000);
 cleanups.push(() => clearInterval(tick));
 connect();
 requestAnimationFrame(loop);
@@ -1302,6 +1597,11 @@ return {
   setStatus: (s) => setMyStatus(s),
   sendChat, wave, locate, walkToRoom, select, sendPrompt, emote,
   setMuted, isMuted: () => muted,
+  zoomIn: () => setZoom(1), zoomOut: () => setZoom(-1),
+  recenter: () => { follow = true; panTarget = null; },
+  attachMinimap, places, goToPlace, sendSignal, setMedia, setLevel,
+  iceServers: () => iceServers,
+  leave() { if (ws) { ws.onclose = null; ws.close(); } stopped = true; },
   looks: () => Object.entries(PLAYER_LOOKS).map(([key, l]) => ({ key, label: l.label, preview: fullURL(l) })),
   savedProfile: () => ({ name: localStorage.getItem('cw.name') || '', look: localStorage.getItem('cw.look') || 'hoodie' }),
   destroy() { stopped = true; if (ws) { ws.onclose = null; ws.close(); } for (const f of cleanups) f(); },
