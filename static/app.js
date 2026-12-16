@@ -92,12 +92,11 @@ const spots = [
   { x: 442, y: 177, dir: 'down', pose: 'sit', word: 'chilling' },
   { x: 462, y: 189, dir: 'down', pose: 'sit', word: 'chilling' },
   { x: 450, y: 244, dir: 'up', pose: 'stand', word: 'arcade' },
-  ...boardSeats.map((s) => ({ ...s, pose: 'sit', word: 'meeting' })),
 ].map((s) => ({ ...s, owner: null }));
 
 const labels = [
   { x: 100, y: 40, t: 'workers' }, { x: 380, y: 40, t: 'orchestrators & bots' }, { x: 100, y: 134, t: 'pairing pod' },
-  { x: 60, y: 186, t: 'boardroom' }, { x: 300, y: 173, t: 'lounge' }, { x: 390, y: 193, t: 'game corner' },
+  { x: 70, y: 186, t: 'repo activity' }, { x: 300, y: 173, t: 'lounge' }, { x: 390, y: 193, t: 'game corner' },
 ];
 const lamps = [[100, 80], [380, 80], [100, 150], [241, 104], [262, 214], [390, 212], [100, 222], [450, 160], [207, 176]];
 
@@ -467,7 +466,20 @@ function bakeMap(hour) {
 const agents = new Map();
 const people = new Map(); // other humans in the office
 let me = null;            // the local player
-let selfId = null, selectedId = null, mode = '';
+let selfId = null, selectedId = null, mode = '', policy = 'owner', myOwner = null;
+let owners = [];               // [{id, name}], host first
+const visitors = new Map();    // repo corner: 'gh:<login>' -> visitor
+let repoName = '';
+const OWNER_COLORS = ['#3b2f6b', '#14606b', '#7a2f55', '#7a5a14', '#2f4f8a', '#4a6b2f', '#6b3b2f'];
+function ownerColor(id) { const i = owners.findIndex((o) => o.id === id); return OWNER_COLORS[(i < 0 ? 0 : i) % OWNER_COLORS.length]; }
+function canMessage(a) { return policy === 'anyone' || (myOwner && a.bot.ownerId === myOwner.id); }
+// A personal link (?key=…) marks this browser as the owner of that person's agents.
+if (params.get('key')) {
+  localStorage.setItem('cw.key', params.get('key'));
+  const q = new URLSearchParams(location.search); q.delete('key');
+  history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
+}
+const myKey = () => localStorage.getItem('cw.key') || '';
 const particles = [];
 
 function makeMover(x, y, speed) { return { x, y, path: [], final: null, arrived: true, dir: 'down', walkT: 0, speed }; }
@@ -493,7 +505,7 @@ function assignDesk(bot) {
 }
 function workSeat(a) {
   if (a.desk) return a.desk.seat;
-  if (!a.hotSeat) a.hotSeat = boardSeats[hash(a.id) % boardSeats.length];
+  if (!a.hotSeat) { const couch = spots.filter((s) => s.word === 'lounging'); a.hotSeat = couch[hash(a.id) % couch.length]; }
   return a.hotSeat;
 }
 
@@ -583,6 +595,43 @@ function reactUser(a, now) {
   a.busyUntil = now + 20000; a.lastEventAt = now;
   say(a, wasAsleep ? pick(WAKE_LINES) : pick(REACT_LINES), 2600);
   sfx.ding();
+}
+
+// ---------- repo corner: recent contributors sit at the boardroom table ----------
+const GH_SKIN = ['#f6d3b3', '#e8b48f', '#c98b62', '#9b6544', '#6e4630'];
+const GH_HAIR = ['#2b2233', '#5a3a28', '#a0522d', '#e8c35a', '#c04a3a', '#6b6f7a', '#3d5fa8'];
+const GH_SHIRT = ['#e0697a', '#6b8ff0', '#58b38a', '#f2b544', '#9a72d8', '#4fb6c9', '#ef8a4a', '#d9d2c3'];
+function visitorLook(login, bot) {
+  if (bot) return { ...PLAYER_LOOKS.robot, key: 'gh-bot' };
+  const r = rng(hash(login) || 3), p = (a) => a[Math.floor(r() * a.length)];
+  return { key: 'gh-' + hash(login), type: 'human', skin: p(GH_SKIN), hair: p(GH_HAIR), style: Math.floor(r() * 4), shirt: p(GH_SHIRT), pants: '#3b4256', shoes: '#2b2233' };
+}
+function setRepo(repo) {
+  if (!repo) return;
+  repoName = repo.name || '';
+  labels.find((l) => l.t.startsWith('repo')).t = 'repo · ' + (repoName.split('/')[1] || repoName);
+  const list = (repo.actors || []).slice(0, boardSeats.length);
+  const keep = new Set(list.map((a) => 'gh:' + a.login));
+  for (const [id, v] of visitors) if (!keep.has(id) && !v.leaving) { v.leaving = true; v.seat = null; goTo(v, DOOR.x, DOOR.y); }
+  const taken = new Set([...visitors.values()].filter((v) => v.seat).map((v) => v.seat));
+  list.forEach((gh) => {
+    const id = 'gh:' + gh.login;
+    let v = visitors.get(id);
+    if (v) { const fresh = v.gh.at !== gh.at; v.gh = gh; if (fresh && !firstRepo) { v.bubble = { text: clipText(gh.action, 22), until: performance.now() + 4000 }; } return; }
+    const seat = boardSeats.find((s) => !taken.has(s)); if (!seat) return;
+    taken.add(seat);
+    v = Object.assign(makeMover(firstRepo ? seat.x : DOOR.x, firstRepo ? seat.y : DOOR.y, 38), { id, gh, look: visitorLook(gh.login, gh.bot), seat, pose: 'sit', leaving: false, bubble: null });
+    if (!firstRepo) { goTo(v, seat.x, seat.y); v.bubble = { text: clipText(gh.action, 22), until: performance.now() + 4000 }; }
+    visitors.set(id, v);
+  });
+  firstRepo = false;
+}
+let firstRepo = true, nextVisitorChat = 0;
+function updateVisitor(v, dt, now) {
+  const moving = step(v, dt);
+  if (v.leaving && v.arrived && dist(v, DOOR) < 4) { visitors.delete(v.id); if (selectedId === v.id) select(null); return; }
+  v.pose = moving ? 'walk' : v.arrived && v.seat ? 'sit' : 'stand';
+  if (!moving && v.seat) v.dir = v.seat.dir;
 }
 
 // ---------- people ----------
@@ -700,14 +749,16 @@ function connect() {
   ws.onopen = () => { retry = 500; if (me) sendJoin(); };
   ws.onclose = () => { $('counts').textContent = 'reconnecting…'; setTimeout(connect, retry); retry = Math.min(retry * 2, 8000); };
 }
-function sendJoin() { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'join', name: me.name, look: me.lookName, x: me.x, y: me.y })); }
+function sendJoin() { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'join', name: me.name, look: me.lookName, x: me.x, y: me.y, key: myKey() })); }
 
 let firstHello = true;
 function handle(msg) {
   const now = performance.now();
   switch (msg.type) {
     case 'hello':
-      selfId = msg.self; mode = msg.mode || 'live';
+      selfId = msg.self; mode = msg.mode || 'live'; policy = msg.policy || 'owner';
+      setOwners(msg.owners || []);
+      setRepo(msg.repo);
       if (me) me.id = selfId;
       $('modeBadge').textContent = mode === 'demo' ? 'DEMO · fake agents' : 'LIVE · your AO';
       $('modeBadge').className = 'pill ' + (mode === 'demo' ? 'demo' : 'live');
@@ -715,7 +766,9 @@ function handle(msg) {
       reconcilePeople(msg.people || []);
       firstHello = false;
       break;
-    case 'roster': reconcileBots(msg.bots || [], true); break;
+    case 'roster': if (msg.owners) setOwners(msg.owners); reconcileBots(msg.bots || [], true); break;
+    case 'you': myOwner = msg.owner || null; if (selectedId) select(selectedId); updateCounts(); break;
+    case 'repo': setRepo(msg.repo); break;
     case 'people': reconcilePeople(msg.people || []); break;
     case 'pos': {
       if (msg.id === selfId) break;
@@ -761,27 +814,45 @@ function reconcileBots(list, entering) {
   }
   updateCounts();
 }
+function setOwners(list) {
+  owners = list;
+  const el = $('owners');
+  el.hidden = owners.length < 2;
+  el.replaceChildren(...owners.map((o) => { const s = document.createElement('span'); s.className = 'owner'; s.style.setProperty('--c', ownerColor(o.id)); s.textContent = o.name + (myOwner && myOwner.id === o.id ? ' (you)' : ''); return s; }));
+}
 function updateCounts() {
   const n = [...agents.values()].filter((a) => !a.leaving).length;
   const here = people.size + (me ? 1 : 0);
   const el = $('counts');
   el.textContent = `${n} agent${n === 1 ? '' : 's'} · ${here} ${here === 1 ? 'human' : 'humans'}`;
   el.title = [me ? me.name + ' (you)' : null, ...[...people.values()].map((p) => p.name)].filter(Boolean).join(', ');
+  setOwners(owners);
 }
 
 // ---------- selection, card, prompt ----------
 const input = $('prompt');
 function select(id) {
   selectedId = id;
+  const v = id && visitors.get(id);
   const a = id && agents.get(id);
+  $('cardLink').hidden = true;
+  if (v) {
+    $('card').hidden = false;
+    $('cardPfp').src = v.gh.avatar || '';
+    input.disabled = true; input.placeholder = `${v.gh.login} is a repo visitor (read-only)`;
+    updateCard();
+    return;
+  }
   if (!a) { $('card').hidden = true; input.disabled = true; input.placeholder = 'click an agent first…'; return; }
   $('card').hidden = false;
   $('cardPfp').src = '/avatars/' + encodeURIComponent(a.id);
-  input.disabled = !me;
-  input.placeholder = me ? `message ${a.bot.name}…` : 'join the office first…';
-  if (me) input.focus({ preventScroll: true });
+  const ok = me && canMessage(a);
+  input.disabled = !ok;
+  input.placeholder = !me ? 'join the office first…' : ok ? `message ${a.bot.name}…` : `only ${a.bot.owner || 'its owner'} can message ${a.bot.name}`;
+  if (ok) input.focus({ preventScroll: true });
   updateCard();
 }
+function ago(ms) { const s = Math.max(0, (Date.now() - ms) / 1000); return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + 'm ago' : s < 129600 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; }
 function goalWord(a, now) {
   if (a.leaving) return 'heading out';
   if (now < a.holdUntil) return 'listening';
@@ -795,10 +866,20 @@ function goalWord(a, now) {
   }
 }
 function updateCard() {
+  const v = selectedId && visitors.get(selectedId);
+  if (v) {
+    $('cardName').textContent = v.gh.login;
+    $('cardTitle').textContent = v.gh.action + ' · ' + ago(v.gh.at);
+    $('cardMeta').textContent = v.gh.title || repoName;
+    $('cardGoal').textContent = 'on GitHub';
+    const chip = $('cardRole'); chip.textContent = v.gh.bot ? 'bot' : 'contributor'; chip.className = 'chip gh';
+    const link = $('cardLink'); link.href = v.gh.url; link.hidden = false;
+    return;
+  }
   const a = selectedId && agents.get(selectedId); if (!a) return;
   $('cardName').textContent = a.bot.name;
   $('cardTitle').textContent = a.bot.task;
-  $('cardMeta').textContent = a.bot.title;
+  $('cardMeta').textContent = (a.bot.owner ? a.bot.owner + "'s agent · " : '') + a.bot.title;
   $('cardGoal').textContent = goalWord(a, performance.now());
   const chip = $('cardRole'); const role = a.lastRole || 'quiet';
   chip.textContent = role; chip.className = 'chip ' + role;
@@ -817,7 +898,7 @@ $('promptBar').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = input.value.trim();
   const a = selectedId && agents.get(selectedId);
-  if (!text || !a || !me) return;
+  if (!text || !a || !me || !canMessage(a)) return;
   input.value = '';
   input.blur(); // hand the keyboard back to walking
   setStatus('on my way');
@@ -828,7 +909,7 @@ $('promptBar').addEventListener('submit', (e) => {
     if (me.visit !== v) { setStatus(err ? 'not delivered: ' + err : 'delivered', !!err); return; }
     if (v.phase !== 'going') statusAfter(v);
   };
-  fetch('/api/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, name: a.bot.name, prompt: text, personId: selfId }) })
+  fetch('/api/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, name: a.bot.name, prompt: text, personId: selfId, key: myKey() }) })
     .then((r) => r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status })))
     .then((j) => done(j.ok ? null : (j.error || 'failed')))
     .catch(() => done('offline'));
@@ -847,6 +928,12 @@ cv.addEventListener('click', (e) => {
     const body = Math.abs(mx - a.x) <= 7 && my >= a.y - 20 && my <= a.y + 2;
     const tag = Math.abs(mx - a.x) <= tw && my >= a.y - 31 - lift && my < a.y - 20 - lift;
     if ((body || tag) && (!best || a.y > best.y)) best = a;
+  }
+  for (const v of visitors.values()) {
+    if (v.leaving) continue;
+    const tw = ctx.measureText(v.gh.login).width / 2 + 8;
+    const lift = tagLift(v);
+    if ((Math.abs(mx - v.x) <= 7 && my >= v.y - 20 && my <= v.y + 2) || (Math.abs(mx - v.x) <= tw && my >= v.y - 31 - lift && my < v.y - 20 - lift)) if (!best || v.y > best.y) best = v;
   }
   if (best) { select(best.id); sfx.blip(); return; }
   if (me && my > 31) {
@@ -968,7 +1055,9 @@ function darkness(h) {
   return (7 - h) / 2 * 0.45;
 }
 // Neighbours at desks sit 28px apart; lift every other desk's tag so names don't collide.
-function tagLift(e) { return e.desk && e.arrived && !e.leaving && dist(e, e.desk.seat) < 3 && desks.indexOf(e.desk) % 2 ? 9 : 0; }
+function tagLift(e) {
+  if (e.gh) return e.seat && e.arrived && boardSeats.indexOf(e.seat) % 4 >= 2 ? 9 : 0;
+  return e.desk && e.arrived && !e.leaving && dist(e, e.desk.seat) < 3 && desks.indexOf(e.desk) % 2 ? 9 : 0; }
 function pick2(r, arr) { return arr[Math.floor(r() * arr.length)]; }
 function headOf(e) { return Math.round(e.y) - 19 + (e.pose === 'sit' || e.pose === 'type' || e.pose === 'sleep' ? 2 : 0) - tagLift(e); }
 
@@ -980,7 +1069,13 @@ function frame(now) {
 
   for (const a of [...agents.values()]) updateAgent(a, dt, now);
   for (const p of people.values()) updateOther(p, dt, now);
+  for (const v of [...visitors.values()]) updateVisitor(v, dt, now);
   if (me) updateMe(dt, now);
+  if (now > nextVisitorChat && visitors.size) {
+    nextVisitorChat = now + 9000 + rand() * 9000;
+    const v = pick([...visitors.values()]);
+    if (v && !v.leaving && v.arrived && !v.bubble) v.bubble = { text: clipText(v.gh.action, 22), until: now + 3500 };
+  }
 
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(mapCanvas, 0, 0);
@@ -1011,6 +1106,17 @@ function frame(now) {
     ctx.fillStyle = '#00000033'; ctx.fillRect(Math.round(bx), 214, 2, 1);
     ctx.fillStyle = '#ffffff'; ctx.fillRect(Math.round(bx), Math.round(by), 2, 2);
   }
+  // repo screen: a little scrolling activity ticker
+  if (visitors.size) {
+    ctx.fillStyle = '#1d2333'; ctx.fillRect(167, 207, 6, 26);
+    const vs = [...visitors.values()];
+    for (let i = 0; i < 6; i++) {
+      const row = (Math.floor(now / 600) + i) % vs.length, y = 208 + ((i * 4 + Math.floor(now / 150)) % 24);
+      const act = vs[row].gh.action;
+      ctx.fillStyle = act.startsWith('merged') ? '#a371f7' : act.startsWith('pushed') ? '#3fb950' : act.includes('issue') ? '#f0883e' : '#58a6ff';
+      ctx.fillRect(168, y, 1 + (hash(vs[row].id) % 4), 1);
+    }
+  }
   const arcadeUser = spots.find((s) => s.word === 'arcade');
   ctx.fillStyle = arcadeUser.owner ? ['#5ef0ff', '#ff8bd0', '#ffd25e'][Math.floor(now / 250) % 3] : '#5ef0ff';
   ctx.fillRect(444, 228, 12, 3);
@@ -1022,7 +1128,7 @@ function frame(now) {
   if (sel) { ctx.strokeStyle = '#f2b544'; ctx.lineWidth = 1; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now / 200); ctx.beginPath(); ctx.ellipse(Math.round(sel.x) + 0.5, Math.round(sel.y) + 0.5, 8, 3.5, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1; }
 
   // entities, back to front
-  const ents = [...agents.values(), ...people.values()]; if (me) ents.push(me);
+  const ents = [...agents.values(), ...people.values(), ...visitors.values()]; if (me) ents.push(me);
   ents.sort((p, q) => p.y - q.y);
   for (const e of ents) {
     const fr = e.pose === 'walk' ? Math.floor(e.walkT * 8) % 2 : e.pose === 'type' ? Math.floor(now / 160 + hash(e.id) % 7) % 2 : 0;
@@ -1030,7 +1136,7 @@ function frame(now) {
     ctx.fillStyle = isAgent ? '#2a223333' : '#00000026'; ctx.beginPath(); ctx.ellipse(Math.round(e.x), Math.round(e.y), 5, 2, 0, 0, 7); ctx.fill();
     if (isAgent && (e.pose === 'stand' || e.pose === 'walk')) { ctx.fillStyle = e.look.glow + '55'; ctx.fillRect(Math.round(e.x) - 3, Math.round(e.y) - 1, 6, 1); } // hover glow
     const sp = sprite(e.look, e.dir, e.pose, fr);
-    if (e.leaving && dist(e, DOOR) < 12) ctx.globalAlpha = Math.max(0.1, dist(e, DOOR) / 12);
+    if (e.leaving && dist(e, DOOR) < 12 && e.arrived !== undefined) ctx.globalAlpha = Math.max(0.1, dist(e, DOOR) / 12);
     ctx.drawImage(sp, Math.round(e.x) - 8, Math.round(e.y) - 19);
     ctx.globalAlpha = 1;
     if (isAgent && e.spot && e.spot.prop === 'mug' && e.arrived && e.pose === 'stand' && e.mode === 'idle') { ctx.fillStyle = '#fff'; ctx.fillRect(Math.round(e.x) + 4, Math.round(e.y) - 9, 2, 2); }
@@ -1069,7 +1175,9 @@ function frame(now) {
       if (e.mode === 'work' && e.arrived && now < e.toolUntil) drawWrench(x + 8, headY + 4, now);
       if (e.mode === 'work' && e.arrived && now < e.typingUntil && now >= e.toolUntil && !(e.bubble && e.bubble.until > now)) drawDots(x - 9, headY + 1, now);
       const selc = e.id === selectedId;
-      drawTag(x, headY - 1, tagText(e.bot.name), selc ? { bg: '#f2b544', fg: INK, chip: e.look.body } : { bg: '#3b2f6be8', chip: e.look.body });
+      drawTag(x, headY - 1, tagText(e.bot.name), selc ? { bg: '#f2b544', fg: INK, chip: e.look.body } : { bg: ownerColor(e.bot.ownerId) + 'e8', chip: e.look.body });
+    } else if (e.gh) {
+      drawTag(x, headY - 1, [...e.gh.login].length > 9 ? [...e.gh.login].slice(0, 8).join('') + '…' : e.gh.login, e.id === selectedId ? { bg: '#f2b544', fg: INK, dot: INK } : { bg: '#24292fe8', dot: '#ffffff' });
     } else {
       const self = e === me;
       drawTag(x, headY - 1, self ? 'you' : tagText(e.name || 'guest'), { dot: '#3fdc6a', bg: self ? '#1f6f45e8' : '#22232ee0' });

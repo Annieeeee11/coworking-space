@@ -37,10 +37,12 @@ type BotView struct {
 	State   string `json:"state"`
 	Project string `json:"project"`
 	LastAt  int64  `json:"lastAt"`
+	Owner   string `json:"owner,omitempty"`
+	OwnerID string `json:"ownerId,omitempty"`
 }
 
 func (b Bot) View() BotView {
-	return BotView{b.ID, b.Name, b.Task, b.Title, b.Kind, b.Harness, b.State, b.Project, b.LastAt.UnixMilli()}
+	return BotView{ID: b.ID, Name: b.Name, Task: b.Task, Title: b.Title, Kind: b.Kind, Harness: b.Harness, State: b.State, Project: b.Project, LastAt: b.LastAt.UnixMilli()}
 }
 
 // Row is one new conversation item (message or activity) after classification.
@@ -131,7 +133,7 @@ var nicknames = []string{"Juno", "Pixel", "Milo", "Nova", "Ada", "Rex", "Kiwi", 
 // duplicates within one roster.
 func Nickname(b Bot, used map[string]bool) string {
 	if b.Kind == "bot" {
-		if n := strings.TrimSpace(b.Name); n != "" {
+		if n := strings.TrimSpace(b.Name); n != "" && !used[n] {
 			used[n] = true
 			return clipRunes(n, 14)
 		}

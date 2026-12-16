@@ -11,13 +11,19 @@ A tiny live pixel office for [agent-orchestrator](https://github.com/Orchestrato
   simple, cat, robot) and gets a green nametag. Walk with WASD or the arrow keys, or
   click the floor. Keys 1–4 send emotes (wave, heart, coffee, party). Everyone sees
   everyone move.
+- **Teammates' agents** can join too: anyone on your tailnet runs a small reporter and
+  their AO sessions walk into your office. Agent tags are colored by owner, with a
+  legend at the top.
+- **Repo corner:** the boardroom shows the latest people active on the GitHub repo
+  (default `OrchestratorInc/agent-orchestrator`) as visitors at the table, each with
+  their last action ("merged PR #9722"). Click one for the details and a link.
 - The badge at the top says **LIVE · your AO** or **DEMO · fake agents**.
 
 - **Working** (session active or new messages): walks to their desk and types. Tool calls
   (commands, file edits, MCP tools) show a wrench and sparks.
 - **Someone messaged them**: a `!` and an envelope pop up, plus a speech bubble.
 - **Waiting for input**: stands at the desk with a `?`. **Blocked**: a red `!`.
-- **Idle**: coffee, the couches, ping pong, the bookshelf, the boardroom.
+- **Idle**: coffee, the couches, ping pong, the arcade, the bookshelf.
 - **Quiet for 15+ minutes**: asleep at their desk with a Zzz (never hidden away).
 - New sessions walk in the door, and terminated ones walk out.
 
@@ -44,9 +50,50 @@ Then open http://localhost:8040.
 go run .
 ```
 
-Flags: `--listen 0.0.0.0:8040` (the default, so tailnet peers can reach it), `--data
-<dir>` (or `AO_DATA` / `AGENT_DATA`) for a different AO data dir, and `--ao-url
-http://127.0.0.1:3001` to skip reading the daemon port from `~/.ao/running.json`.
+| Flag | Default | What |
+|---|---|---|
+| `--name` | `host` | your name on your agents' tags and in the legend |
+| `--listen` | `0.0.0.0:8040` | where the office is served (all interfaces, so tailnet peers can reach it) |
+| `--data` | `~/.ao/data` (or `AO_DATA` / `AGENT_DATA`) | the AO data dir |
+| `--ao-url` | from `~/.ao/running.json` | the AO daemon URL |
+| `--repo` | `OrchestratorInc/agent-orchestrator` | repo for the repo corner; `""` turns it off |
+| `--prompts` | `owner` | `owner`: only whoever runs an agent can message it; `anyone` |
+| `--join` | | reporter mode (see below) |
+| `--key-file` | `~/Library/Application Support/coworking-space/owner.key` | your owner key (created on first run, mode 600) |
+| `--allow-any-prompt` | off | accept prompts from outside loopback and the tailnet |
+
+## Shared office for several people
+
+One person runs the office (the **hub**), as above. Everyone else runs a **reporter** on
+their own machine, pointed at the hub:
+
+```bash
+go run . --join http://<hub-host>:8040 --name alice
+```
+
+The reporter reads that person's own AO exactly like the hub does and streams their
+agents (roster plus activity roles, never message text) over a websocket to the hub's
+`/reporter`. Their agents walk in with alice's color; when the reporter stops, they walk
+out. It reconnects on its own.
+
+**Who can message which agent.** Each person has an owner key in their key file. The
+reporter prints a personal link like `http://<hub-host>:8040/?key=…`; opening it marks
+that browser as alice's, so she can message her agents from the office. The hub's own
+browser on the hub machine is the host automatically. Everyone else sees "only alice can
+message Cosmo". When she sends, the hub passes the message back down her reporter, and her
+reporter hands it to her own AO daemon. Treat your personal link like a password.
+
+Joining someone's office means trusting that hub with your agents' names, task titles
+and states. The hub only reaches your agents through your own owner key.
+
+## Repo corner
+
+The hub polls `GET /repos/<repo>/events` every 3 minutes. It sends ETags, so an unchanged
+feed doesn't count against GitHub's rate limit, and works without a token (set
+`GITHUB_TOKEN` for higher limits). Each person's latest push, PR (opened, merged or
+closed), review, issue, comment, release, star or fork becomes one visitor, up to 10,
+seated at the boardroom table. The screen there scrolls their activity, and new activity
+walks a new visitor in.
 
 ## How it reads AO
 
@@ -76,15 +123,16 @@ present), and `POST /api/prompt`.
 3. Press Enter. Your avatar walks over right away (waking them if they're asleep), says a
    short clip of your message and the agent reacts. Everyone else in the office sees the
    walk-over too. Steering with the keys cancels the walk, but the message still goes out.
-4. Meanwhile the browser POSTs `/api/prompt {id, name, prompt, personId}`, and the **Go
-   server** forwards it to the AO daemon at `POST /api/v1/sessions/{id}/send` with
+4. Meanwhile the browser POSTs `/api/prompt {id, name, prompt, personId, key}`, and the **Go
+   server** forwards it (to a teammate's agents, via their reporter) to the AO daemon at `POST /api/v1/sessions/{id}/send` with
    `{"message": …, "userAuthored": true}`. That request has an 8s timeout and gets one try.
    The status shows `said it · delivered` or the error. A failure never undoes the walk.
 
 Messages from other machines are prefixed `[<name> via Coworking space]` so the agent
 knows who is talking. Each send is appended to `wakes.jsonl` (mode 600, gitignored).
 
-**Who can send:** only this machine (loopback) and Tailscale addresses (`100.64.0.0/10`,
+**Who can send:** only the agent's owner (see above, unless `--prompts anyone`), and only
+from this machine (loopback) or Tailscale addresses (`100.64.0.0/10`,
 `fd7a:115c:a1e0::/48`). Other LAN addresses can watch but get a 403 on send. Use
 `--allow-any-prompt` to lift that.
 
@@ -113,7 +161,9 @@ go test ./...
 
 The tests cover tailing from the end, cursor reset after truncation, skipping unknown
 rows, burst coalescing, roster spawn and gone, snippet shapes, avatar determinism, daemon
-delivery (path, body, errors, `running.json` port) and the prompt access rules.
+delivery (path, body, errors, `running.json` port), the prompt access and owner rules, a
+full reporter round trip (join, rename on name clash, owner-only prompts delivered to the
+right machine, leaving), owner keys, and GitHub event summaries with ETag polling.
 
 ## Layout
 
@@ -122,7 +172,10 @@ main.go      flags, routes
 store.go     read-only queries on ao.db
 watcher.go   poll + fsnotify, cursors, roster diff
 coalesce.go  250ms burst coalescing
-hub.go       websocket fan-out + shared presence
+hub.go       websocket fan-out + shared presence (positions, emotes)
+office.go    merges teammates' agents, owner keys, prompt routing, /reporter
+reporter.go  --join mode: stream your agents to someone else's office
+github.go    repo corner: GitHub events → visitors
 prompt.go    /api/prompt → AO daemon, access rules, wakes.jsonl
 avatar.go    deterministic critter faces
 demo.go      fake AO database for --demo

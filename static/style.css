@@ -67,3 +67,8 @@ html, body {
 #lookPick button[aria-pressed="true"] { border-color: #f2b544; background: #3b3e5a; }
 #lookPick canvas { display: block; margin: 0 auto 3px; image-rendering: pixelated; width: 48px; height: 60px; }
 .joinBox button[type=submit] { margin-top: 14px; width: 100%; padding: 8px; border-radius: 999px; border: 0; background: #f2b544; color: #2b2233; font: bold 14px "Trebuchet MS", sans-serif; cursor: pointer; }
+#owners { display: inline-flex; gap: 8px; }
+#owners[hidden] { display: none; }
+.owner::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--c); margin-right: 4px; vertical-align: -1px; box-shadow: 0 0 0 1px #fff4; }
+.chip.gh { background: #24292f; color: #fff; }
+#cardLink { font-size: 11px; color: #9ecbff; margin-left: auto; }

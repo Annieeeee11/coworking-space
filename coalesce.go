@@ -15,6 +15,7 @@ type Activity struct {
 	Snippet string   `json:"snippet"`
 	Count   int      `json:"count"`
 	TS      int64    `json:"ts"`
+	Owner   string   `json:"owner,omitempty"`
 }
 
 // Coalescer groups rows per bot that arrive within `window` into one event.

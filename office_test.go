@@ -1,0 +1,148 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestOwnerKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "owner.key")
+	k1, err := LoadOrCreateKey(path)
+	if err != nil || len(k1) < 16 {
+		t.Fatalf("key %q err %v", k1, err)
+	}
+	k2, _ := LoadOrCreateKey(path)
+	if k1 != k2 {
+		t.Error("key not reused")
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", fi.Mode().Perm())
+	}
+	if OwnerID(k1) == OwnerID(k1+"x") || len(OwnerID(k1)) != 10 || strings.Contains(OwnerID(k1), k1[:6]) {
+		t.Error("owner id should be a short hash, not the key")
+	}
+}
+
+func TestReporterRoundTrip(t *testing.T) {
+	hostKey, aliceKey := "host-key-0123456789", "alice-key-0123456789"
+	hostSnd := &fakeSender{}
+	hub := NewHub()
+	office := NewOffice(Owner{ID: OwnerID(hostKey), Name: "vaanya"}, "owner", hub, fakeLocal{map[string]Bot{"h1": {ID: "h1", Name: "Juno"}}}, hostSnd)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/reporter", office.ServeReporter)
+	mux.Handle("/api/prompt", &PromptHandler{Office: office, Hub: hub})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	// Alice's machine: a reporter with one agent.
+	aliceSnd := &fakeSender{}
+	rep := &Reporter{HubURL: srv.URL, Name: "vaanya", Key: aliceKey, Sender: aliceSnd} // same name as host: must be renamed
+	rep.views = func() []BotView {
+		return []BotView{{ID: "s-1", Name: "Pixel", Task: "Fix CI"}, {ID: "bad id!", Name: "x"}}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go rep.Run(ctx)
+
+	var views []BotView
+	for i := 0; i < 100; i++ {
+		views = office.Views()
+		if len(views) == 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(views) != 2 {
+		t.Fatalf("merged roster = %+v", views)
+	}
+	var alice BotView
+	for _, v := range views {
+		if v.ID != "h1" {
+			alice = v
+		}
+	}
+	if alice.ID != OwnerID(aliceKey)+".s-1" || alice.OwnerID != OwnerID(aliceKey) || alice.Owner != "vaanya-2" {
+		t.Fatalf("remote agent = %+v", alice)
+	}
+	owners := office.Owners()
+	if len(owners) != 2 || owners[0].Name != "vaanya" {
+		t.Errorf("owners = %+v", owners)
+	}
+
+	post := func(body string) (int, string) {
+		resp, err := http.Post(srv.URL+"/api/prompt", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var j map[string]any
+		json.NewDecoder(resp.Body).Decode(&j)
+		e, _ := j["error"].(string)
+		return resp.StatusCode, e
+	}
+	// The host (loopback, no key) may not message Alice's agent...
+	if code, _ := post(`{"id":"` + alice.ID + `","prompt":"hi"}`); code != 403 {
+		t.Errorf("host messaging alice's agent: %d", code)
+	}
+	// ...but Alice with her key can, and it lands on her machine unprefixed.
+	if code, e := post(`{"id":"` + alice.ID + `","prompt":"hi from alice","key":"` + aliceKey + `"}`); code != 200 {
+		t.Fatalf("alice messaging her agent: %d %s", code, e)
+	}
+	aliceSnd.mu.Lock()
+	got := strings.Join(aliceSnd.sent, "|")
+	aliceSnd.mu.Unlock()
+	if got != "s-1: hi from alice" {
+		t.Errorf("alice's AO got %q", got)
+	}
+	// Her AO failing comes back as the error.
+	aliceSnd.mu.Lock()
+	aliceSnd.err = os.ErrPermission
+	aliceSnd.mu.Unlock()
+	if code, e := post(`{"id":"` + alice.ID + `","prompt":"again","key":"` + aliceKey + `"}`); code != 502 || !strings.Contains(e, "permission") {
+		t.Errorf("remote failure: %d %q", code, e)
+	}
+	// When the reporter leaves, her agents leave too.
+	cancel()
+	for i := 0; i < 100 && len(office.Views()) != 1; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := len(office.Views()); n != 1 {
+		t.Errorf("after reporter left: %d agents", n)
+	}
+}
+
+func TestReporterURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://hub:8040":        "ws://hub:8040/reporter",
+		"http://hub:8040/":       "ws://hub:8040/reporter",
+		"https://x.ts.net/":      "wss://x.ts.net/reporter",
+		"http://100.64.1.2:8040": "ws://100.64.1.2:8040/reporter",
+	} {
+		if got, _ := reporterWSURL(in); got != want {
+			t.Errorf("%s -> %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestResolve(t *testing.T) {
+	o := NewOffice(Owner{ID: OwnerID("host-key-0123456789"), Name: "vaanya"}, "owner", NewHub(), fakeLocal{}, &fakeSender{})
+	if who, ok := o.Resolve("", parseIP("127.0.0.1")); !ok || who.Name != "vaanya" {
+		t.Errorf("loopback = %+v %v", who, ok)
+	}
+	if _, ok := o.Resolve("", parseIP("100.64.0.9")); ok {
+		t.Error("tailnet without key should be nobody")
+	}
+	if who, _ := o.Resolve("someone-else-key-123", parseIP("100.64.0.9")); who.ID != OwnerID("someone-else-key-123") {
+		t.Errorf("key owner = %+v", who)
+	}
+}
+
+func parseIP(s string) net.IP { return net.ParseIP(s) }

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -48,10 +49,16 @@ type Hub struct {
 	clients map[*client]bool
 	roster  func() []BotView
 	Mode    string // "live" or "demo", shown in the HUD
+	Policy  string
+	owners  func() []Owner
+	resolve func(key string, ip net.IP) (Owner, bool)
+	repo    func() map[string]any
 }
 
 func NewHub() *Hub {
-	return &Hub{clients: map[*client]bool{}, roster: func() []BotView { return nil }, Mode: "live"}
+	return &Hub{clients: map[*client]bool{}, roster: func() []BotView { return nil }, Mode: "live", Policy: "owner",
+		owners: func() []Owner { return nil }, resolve: func(string, net.IP) (Owner, bool) { return Owner{}, false },
+		repo: func() map[string]any { return nil }}
 }
 
 func (h *Hub) Broadcast(v any) {
@@ -110,7 +117,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	h.clients[c] = true
 	h.mu.Unlock()
 
-	hello, _ := json.Marshal(map[string]any{"type": "hello", "self": c.person.ID, "mode": h.Mode, "bots": h.roster(), "people": h.People()})
+	ip := remoteIP(r)
+	hello, _ := json.Marshal(map[string]any{"type": "hello", "self": c.person.ID, "mode": h.Mode, "policy": h.Policy,
+		"bots": h.roster(), "owners": h.owners(), "people": h.People(), "repo": h.repo()})
 	c.send <- hello
 
 	done := make(chan struct{})
@@ -148,6 +157,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			Y     float64 `json:"y"`
 			Dir   string  `json:"dir"`
 			Emote string  `json:"emote"`
+			Key   string  `json:"key"`
 		}
 		if err := conn.ReadJSON(&msg); err != nil {
 			break
@@ -194,6 +204,16 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			c.person.X, c.person.Y, c.person.Dir = x, y, "down"
 			h.mu.Unlock()
 			h.Broadcast(map[string]any{"type": "people", "people": h.People()})
+			you := map[string]any{"type": "you"}
+			if o, ok := h.resolve(strings.TrimSpace(msg.Key), ip); ok {
+				you["owner"] = o
+			}
+			if b, err := json.Marshal(you); err == nil {
+				select {
+				case c.send <- b:
+				default:
+				}
+			}
 		}
 	}
 	close(done)

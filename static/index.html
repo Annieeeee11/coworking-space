@@ -15,6 +15,7 @@
   <span class="pill title">Coworking space</span>
   <span class="pill" id="modeBadge">…</span>
   <span class="pill" id="counts">connecting…</span>
+  <span class="pill" id="owners" hidden></span>
   <button class="pill btn" id="lookBtn" type="button">change look</button>
   <span class="pill" id="muteHint">M: sound on</span>
 </div>
@@ -26,11 +27,11 @@
     <div id="cardName"></div>
     <div id="cardTitle"></div>
     <div id="cardMeta"></div>
-    <div class="cardRow"><span id="cardGoal"></span><span id="cardRole" class="chip"></span></div>
+    <div class="cardRow"><span id="cardGoal"></span><span id="cardRole" class="chip"></span><a id="cardLink" href="#" target="_blank" rel="noopener" hidden>open on GitHub ↗</a></div>
   </div>
 </aside>
 
-<div id="keysHint">WASD / arrows or click the floor to walk · click an agent to message it · 1–4 emotes · M mute</div>
+<div id="keysHint">WASD / arrows or click the floor to walk · click an agent to message it (owner only) · 1–4 emotes · M mute</div>
 
 <form id="promptBar" autocomplete="off">
   <input id="prompt" type="text" maxlength="2000" placeholder="click an agent first…" disabled>

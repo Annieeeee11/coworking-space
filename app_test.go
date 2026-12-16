@@ -396,12 +396,23 @@ func (f *fakeSender) Send(_ context.Context, id, msg string) error {
 	return f.err
 }
 
+type fakeLocal struct{ bots map[string]Bot }
+
+func (f fakeLocal) Views() []BotView {
+	var out []BotView
+	for _, b := range f.bots {
+		out = append(out, b.View())
+	}
+	return out
+}
+func (f fakeLocal) Lookup(id string) (Bot, bool) { b, ok := f.bots[id]; return b, ok }
+
 func TestPromptHandler(t *testing.T) {
 	fs := &fakeSender{}
 	wake := filepath.Join(t.TempDir(), "wakes.jsonl")
-	h := &PromptHandler{Sender: fs, Hub: NewHub(), WakeLog: wake, Lookup: func(id string) (Bot, bool) {
-		return Bot{ID: id, Name: "Bot " + id}, id == "a"
-	}}
+	hostKey := "host-key-0123456789"
+	office := NewOffice(Owner{ID: OwnerID(hostKey), Name: "vaanya"}, "owner", NewHub(), fakeLocal{map[string]Bot{"a": {ID: "a", Name: "Juno"}}}, fs)
+	h := &PromptHandler{Office: office, Hub: NewHub(), WakeLog: wake}
 	post := func(remote, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/prompt", strings.NewReader(body))
 		req.RemoteAddr = remote
@@ -410,12 +421,15 @@ func TestPromptHandler(t *testing.T) {
 		return rr
 	}
 	if rr := post("127.0.0.1:5000", `{"id":"a","prompt":"  do the thing  "}`); rr.Code != 200 {
-		t.Fatalf("loopback: %d %s", rr.Code, rr.Body)
+		t.Fatalf("loopback host: %d %s", rr.Code, rr.Body)
 	}
-	if rr := post("100.101.102.103:5000", `{"id":"a","prompt":"from tailnet"}`); rr.Code != 200 {
-		t.Fatalf("tailnet: %d", rr.Code)
+	if rr := post("100.101.102.103:5000", `{"id":"a","prompt":"no key"}`); rr.Code != 403 {
+		t.Errorf("tailnet without the owner key should be refused, got %d", rr.Code)
 	}
-	if rr := post("192.168.1.20:5000", `{"id":"a","prompt":"lan"}`); rr.Code != 403 {
+	if rr := post("100.101.102.103:5000", `{"id":"a","prompt":"with key","key":"`+hostKey+`"}`); rr.Code != 200 {
+		t.Errorf("tailnet with owner key: %d %s", rr.Code, rr.Body)
+	}
+	if rr := post("192.168.1.20:5000", `{"id":"a","prompt":"lan","key":"`+hostKey+`"}`); rr.Code != 403 {
 		t.Errorf("LAN should be refused, got %d", rr.Code)
 	}
 	if rr := post("127.0.0.1:5000", `{"id":"zzz","prompt":"x"}`); rr.Code != 404 {
@@ -437,6 +451,11 @@ func TestPromptHandler(t *testing.T) {
 	}
 	if fi, _ := os.Stat(wake); fi.Mode().Perm() != 0o600 {
 		t.Errorf("wakes.jsonl mode = %v", fi.Mode().Perm())
+	}
+	office.Policy = "anyone"
+	fs.err = nil
+	if rr := post("100.101.102.103:5000", `{"id":"a","prompt":"anyone policy"}`); rr.Code != 200 {
+		t.Errorf("anyone policy: %d", rr.Code)
 	}
 }
 

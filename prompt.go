@@ -96,9 +96,8 @@ func (s *AOSender) Probe(ctx context.Context) error {
 
 // PromptHandler serves POST /api/prompt {id, name, prompt, personId}.
 type PromptHandler struct {
-	Sender   Sender
+	Office   *Office
 	Hub      *Hub
-	Lookup   func(id string) (Bot, bool)
 	AllowAny bool   // accept from any address, not only loopback + Tailscale
 	WakeLog  string // wakes.jsonl path
 	mu       sync.Mutex
@@ -146,6 +145,7 @@ func (p *PromptHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Name     string `json:"name"`
 		Prompt   string `json:"prompt"`
 		PersonID string `json:"personId"`
+		Key      string `json:"key"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 32<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad json"})
@@ -156,9 +156,13 @@ func (p *PromptHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "empty or too long"})
 		return
 	}
-	bot, ok := p.Lookup(req.ID)
+	bot, send, ok := p.Office.Route(req.ID)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "no live session " + req.ID})
+		return
+	}
+	if !p.Office.CanMessage(bot, strings.TrimSpace(req.Key), ip) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "only " + bot.Owner + " can message " + bot.Name})
 		return
 	}
 	from := p.Hub.PersonName(req.PersonID)
@@ -171,7 +175,7 @@ func (p *PromptHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	err := p.Sender.Send(ctx, bot.ID, msg) // one try, no retry
+	err := send(ctx, msg) // one try, no retry
 	p.logWake(bot, req.Prompt, from, err)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
@@ -180,7 +184,7 @@ func (p *PromptHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (p *PromptHandler) logWake(b Bot, prompt, from string, err error) {
+func (p *PromptHandler) logWake(b BotView, prompt, from string, err error) {
 	if p.WakeLog == "" {
 		return
 	}

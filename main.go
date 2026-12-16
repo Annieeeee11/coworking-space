@@ -1,4 +1,8 @@
 // Coworking space: a tiny live pixel office for agent-orchestrator sessions.
+//
+// Hub (default): serves the office with this machine's agents, any teammates'
+// agents streamed in by reporters, and a repo-activity corner.
+// Reporter (--join): streams this machine's agents into someone else's office.
 package main
 
 import (
@@ -29,23 +33,33 @@ func defaultData() string {
 }
 
 func main() {
-	listen := flag.String("listen", "0.0.0.0:8040", "address to listen on")
+	listen := flag.String("listen", "0.0.0.0:8040", "address to listen on (hub)")
 	data := flag.String("data", defaultData(), "AO data dir (the folder holding ao.db)")
-	demo := flag.Bool("demo", false, "run with fake agents instead of AO")
+	demo := flag.Bool("demo", false, "use fake agents instead of AO")
 	aoURL := flag.String("ao-url", "", "AO daemon URL (default: port from ~/.ao/running.json)")
 	allowAny := flag.Bool("allow-any-prompt", false, "accept prompts from any address (default: this machine + tailnet only)")
+	name := flag.String("name", "host", "your name, shown on your agents' tags")
+	join := flag.String("join", "", "reporter mode: stream your agents into the office at this URL, e.g. http://hub:8040")
+	keyFile := flag.String("key-file", defaultKeyFile(), "where your owner key lives (created on first run, mode 600)")
+	repo := flag.String("repo", "OrchestratorInc/agent-orchestrator", "GitHub repo for the repo-activity corner (\"\" to turn off)")
+	prompts := flag.String("prompts", "owner", "who may message an agent: owner (only whoever runs it) or anyone")
 	flag.Parse()
 	if strings.HasPrefix(*listen, ":") {
 		*listen = "0.0.0.0" + *listen
+	}
+	if *prompts != "owner" && *prompts != "anyone" {
+		log.Fatalf("--prompts must be owner or anyone")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	hub := NewHub()
-	if *demo {
-		hub.Mode = "demo"
+	key, err := LoadOrCreateKey(*keyFile)
+	if err != nil {
+		log.Fatalf("owner key: %v", err)
 	}
+
+	// Local agents: AO, or the demo.
 	dbPath := filepath.Join(*data, "ao.db")
 	var sender Sender
 	if *demo {
@@ -53,10 +67,8 @@ func main() {
 		if err != nil {
 			log.Fatalf("demo: %v", err)
 		}
-		dbPath = d.DBPath
-		sender = d
+		dbPath, sender = d.DBPath, d
 		defer os.RemoveAll(filepath.Dir(d.DBPath))
-		log.Printf("demo data in %s", filepath.Dir(d.DBPath))
 	} else {
 		ao := &AOSender{BaseURL: *aoURL, RunFile: filepath.Join(filepath.Dir(*data), "running.json")}
 		pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -68,25 +80,52 @@ func main() {
 		cancel()
 		sender = ao
 	}
-
 	store, err := OpenStore(dbPath, !*demo)
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
 	defer store.Close()
-	w := NewWatcher(store, hub.Broadcast, 250*time.Millisecond)
-	hub.roster = w.Views
+
+	if *join != "" {
+		rep := &Reporter{HubURL: *join, Name: *name, Key: key, Sender: sender}
+		w := NewWatcher(store, rep.Emit, 250*time.Millisecond)
+		rep.views = w.Views
+		go w.Run(ctx, dbPath)
+		log.Printf("reporting your agents to %s as %q", *join, *name)
+		rep.Run(ctx)
+		return
+	}
+
+	hub := NewHub()
+	if *demo {
+		hub.Mode = "demo"
+	}
+	hub.Policy = *prompts
+	var office *Office
+	w := NewWatcher(store, func(v any) { office.FromLocal(v) }, 250*time.Millisecond)
+	office = NewOffice(Owner{ID: OwnerID(key), Name: clipRunes(*name, 16)}, *prompts, hub, w, sender)
+	hub.roster, hub.owners, hub.resolve = office.Views, office.Owners, office.Resolve
+
+	var feed *RepoFeed
+	if *repo != "" {
+		feed = &RepoFeed{Repo: *repo, Token: os.Getenv("GITHUB_TOKEN")}
+		hub.repo = func() map[string]any { return map[string]any{"name": feed.Repo, "actors": feed.Actors()} }
+		go feed.Run(ctx, 3*time.Minute, func() {
+			hub.Broadcast(map[string]any{"type": "repo", "repo": hub.repo()})
+		})
+	}
 	go w.Run(ctx, dbPath)
 
 	sub, _ := fs.Sub(staticFS, "static")
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.FS(sub)))
 	mux.HandleFunc("/ws", hub.ServeWS)
+	mux.HandleFunc("/reporter", office.ServeReporter)
 	mux.HandleFunc("/api/bots", func(rw http.ResponseWriter, r *http.Request) {
-		writeJSON(rw, 200, map[string]any{"bots": w.Views(), "people": hub.People()})
+		writeJSON(rw, 200, map[string]any{"bots": office.Views(), "owners": office.Owners(), "people": hub.People()})
 	})
 	mux.Handle("/avatars/", &AvatarHandler{Dir: filepath.Join(*data, "avatars")})
-	mux.Handle("/api/prompt", &PromptHandler{Sender: sender, Hub: hub, Lookup: w.Lookup, AllowAny: *allowAny, WakeLog: "wakes.jsonl"})
+	mux.Handle("/api/prompt", &PromptHandler{Office: office, Hub: hub, AllowAny: *allowAny, WakeLog: "wakes.jsonl"})
 
 	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -95,7 +134,9 @@ func main() {
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
-	log.Printf("Coworking space on http://%s (open http://localhost%s)", *listen, (*listen)[strings.LastIndex(*listen, ":"):])
+	port := (*listen)[strings.LastIndex(*listen, ":"):]
+	log.Printf("Coworking space on http://%s (open http://localhost%s)", *listen, port)
+	log.Printf("teammates join with: coworking-space --join http://<this-machine>%s --name <their name>", port)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
