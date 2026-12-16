@@ -17,8 +17,10 @@ A pnpm monorepo:
   so each one gets a stable nickname (Juno, Pixel…) from its id; the card shows the real
   task ("Review PR 9145").
 - **Humans** are the people who open the link. Each picks a name and a look (hoodie,
-  simple, cat, robot) and gets a green nametag. Walk with WASD or the arrow keys, or
-  click the floor. Keys 1–4 send emotes (wave, heart, coffee, party). Everyone sees
+  simple, cat, robot, or **Make your own**: body, skin or fur, hair and style, top and
+  bottom colours) and gets a green nametag. Signed in with GitHub, your name, look and
+  desk are saved and you walk straight in next time. Walk with WASD or the arrow keys,
+  click the floor, or on a phone use the thumb stick in the corner. Keys 1–4 send emotes (wave, heart, coffee, party). Everyone sees
   everyone move.
 - **Teammates' agents** can join too: anyone on your tailnet runs a small reporter and
   their AO sessions walk into your office. Agent tags are colored by owner, with a
@@ -53,6 +55,9 @@ A pnpm monorepo:
   chat and call. Only people inside see it or hear you, and anyone walking in later sees
   its recent chat history.
   The rest of the office fades back while you're inside.
+  Huddles, the lounge, game room, media room and booths can be **locked** from inside
+  (the pill above the bottom bar). Others then see 🔒 and knock; anyone inside can let
+  them in. A locked room unlocks itself once everyone has left.
 - **Chat tabs:** 🏢 Office (everyone), 🚪 the room you're in, and 💬 direct messages.
   `T` jumps to the chat. Office and room messages also pop up as speech bubbles over the
   speaker. Office keeps the last 100 messages and each room the last 50, saved in
@@ -62,7 +67,8 @@ A pnpm monorepo:
   the panel. Focus time mutes chat and wave sounds. You go Away automatically after 5
   minutes in another tab, and back to Active when you return.
 - **Wave and find:** hover a person in the panel for 👋 wave (they get a "Walk over /
-  Wave back" pop-up), 💬 message, or 📍 walk to them. Clicking a person on the map finds
+  Wave back" pop-up), 💬 message, 📍 walk to them, 👣 follow them around (move yourself
+  to stop), or 🔔 ask them to come over (they get a "Walk over" button). Clicking a person on the map finds
   them in the panel.
 - The panel header says **Live** or **Demo · sample agents**.
 
@@ -262,6 +268,23 @@ message an agent is its owner's personal link, and reporters must present the jo
 Any Docker host works the same way (Fly.io, Railway…): set `PUBLIC=1`, `NO_LOCAL=1`,
 `JOIN_TOKEN` and `DATABASE_URL`.
 
+**4. Sign in with GitHub (optional)**
+
+Without this everyone joins as a guest, as before. With it, people can sign in so their
+name, look and desk follow them to any device, and their GitHub activity shows over their
+own character instead of as a separate visitor in the repo corner.
+
+1. On GitHub: **Settings → Developer settings → OAuth Apps → New OAuth App**.
+   Homepage URL: `https://coworking-space-xxxx.onrender.com`.
+   Authorization callback URL: `https://coworking-space-xxxx.onrender.com/auth/github/callback`.
+2. Copy the **Client ID**, then **Generate a new client secret**.
+3. In Render's **Environment** tab, set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` and
+   save. Keep the secret out of git and chats. `SESSION_SECRET` is generated for you.
+
+Signing in only reads the public profile (id, login, name, avatar). The GitHub token is
+used once and thrown away; the office keeps a signed cookie with the account id. Profiles
+are saved in the same database as chat (`profiles` table).
+
 ### B. Tailscale (private, for a small team)
 
 The server binds `0.0.0.0:8040`, so any device on your tailnet can open
@@ -277,6 +300,9 @@ link. Reuse an existing node rather than creating a second one.
 | default | `chat.db` (SQLite) next to the binary, gitignored |
 | `DATABASE_URL=postgres://…` | that Postgres database, e.g. Supabase |
 | `--chat-db ""` | memory only, gone on restart |
+
+Signed-in profiles (name, look, GitHub login and avatar URL) are kept in the same place,
+in a `profiles` table.
 
 Office keeps the newest 100 messages and each room the newest 50; older ones are
 trimmed. Direct messages are relayed between the two people and never saved anywhere.

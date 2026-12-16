@@ -18,6 +18,7 @@ export interface Person {
   mic?: boolean;
   cam?: boolean;
   screen?: boolean; // sharing their screen
+  login?: string; // GitHub login, when signed in
   place?: string;
 }
 
@@ -66,7 +67,11 @@ export interface Owner {
 export interface Room {
   id: string;
   name: string;
+  lockable?: boolean; // people inside can lock it
 }
+
+/** Locked rooms: room id -> ids of the people allowed in. */
+export type Locks = Record<string, string[]>;
 
 export interface ChatMessage {
   id: string;
@@ -116,6 +121,13 @@ export interface UI {
   setVoice(v: Voice): void;
   rtc(from: string, data: unknown): void;
   reaction(channel: string, id: string, reactions: Reactions | null): void;
+  setLocks(locks: Locks): void;
+  knock(from: string, name: string, room: string): void;
+  admitted(room: string, by: string, roomName: string): void;
+  lockedBy(name: string, on: boolean): void;
+  lockedOut(room: string, roomName: string): void;
+  summoned(from: string, name: string): void;
+  setFollowing(id: string | null, name: string): void;
 }
 
 // what the engine says about voice right now
@@ -138,6 +150,7 @@ export interface Game {
   setMuted(m: boolean): void;
   isMuted(): boolean;
   looks(): Look[];
+  previewLook(code: string): string; // data URL of the full character
   savedProfile(): { name: string; look: string };
   destroy(): void;
   zoomIn(): void;
@@ -152,5 +165,13 @@ export interface Game {
   iceServers(): RTCIceServer[] | null;
   canHear(id: string): boolean;
   react(channel: string, id: string, emoji: string): boolean;
+  summon(id: string): boolean;
+  follow(id: string | null): void;
+  following(): string | null;
+  lockRoom(on: boolean): boolean;
+  knock(room: string): boolean;
+  admit(id: string): boolean;
+  locks(): Locks;
+  setStick(x: number, y: number): void; // joystick, each axis -1..1
   leave(): void;
 }

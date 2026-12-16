@@ -64,7 +64,7 @@ func OpenChatStore(databaseURL, path string) (*ChatStore, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	for _, stmt := range strings.Split(chatSchema, ";\n") {
+	for _, stmt := range append(strings.Split(chatSchema, ";\n"), profileSchema) {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			s.db.Close()
 			return nil, fmt.Errorf("chat store (%s): %w", s.Driver, err)
@@ -259,6 +259,7 @@ func (h *Hub) UseStore(s *ChatStore) error {
 	h.mu.Lock()
 	h.chat, h.roomChat, h.store = office, rooms, s
 	h.mu.Unlock()
+	h.profiles.useBacking(s)
 	n := len(office)
 	for _, m := range rooms {
 		n += len(m)

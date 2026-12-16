@@ -16,3 +16,9 @@ services:
         sync: false           # paste your Supabase session-pooler URL in the dashboard
       - key: GITHUB_TOKEN
         sync: false           # optional: higher GitHub rate limit for the repo corner
+      - key: GITHUB_CLIENT_ID
+        sync: false           # optional: "Sign in with GitHub" (a GitHub OAuth app; see README)
+      - key: GITHUB_CLIENT_SECRET
+        sync: false           # paste it in the dashboard only, never in git or a chat
+      - key: SESSION_SECRET
+        generateValue: true   # signs sign-in cookies, so people stay signed in across restarts

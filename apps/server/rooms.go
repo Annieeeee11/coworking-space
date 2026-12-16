@@ -54,6 +54,8 @@ type Room struct {
 	// stands on it at full volume. Elsewhere in such a room, voices fade
 	// with distance, like in the open office.
 	Stage *Rect `json:"stage,omitempty"`
+	// Lockable rooms can be locked by the people inside; others knock.
+	Lockable bool `json:"lockable,omitempty"`
 }
 
 // Rect is an axis-aligned area on the map.
@@ -68,16 +70,16 @@ type Rect struct {
 func (r Rect) Contains(x, y float64) bool { return x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H }
 
 var Rooms = []Room{
-	{ID: "huddle-a", Name: "Huddle A", X: 12, Y: 126, W: 84, H: 48, Doors: []Door{{Side: "top", At: 30, W: 18}}},
-	{ID: "huddle-b", Name: "Huddle B", X: 102, Y: 126, W: 84, H: 48, Doors: []Door{{Side: "top", At: 30, W: 18}}},
+	{ID: "huddle-a", Name: "Huddle A", X: 12, Y: 126, W: 84, H: 48, Doors: []Door{{Side: "top", At: 30, W: 18}}, Lockable: true},
+	{ID: "huddle-b", Name: "Huddle B", X: 102, Y: 126, W: 84, H: 48, Doors: []Door{{Side: "top", At: 30, W: 18}}, Lockable: true},
 	{ID: "repo", Name: "Repo corner", X: 12, Y: 186, W: 174, H: 78, Doors: []Door{{Side: "top", At: 120, W: 18}}},
-	{ID: "lounge", Name: "Lounge", X: 198, Y: 168, W: 138, H: 96, Doors: []Door{{Side: "top", At: 84, W: 18}}},
-	{ID: "game", Name: "Game room", X: 342, Y: 192, W: 132, H: 72, Doors: []Door{{Side: "top", At: 108, W: 18}}},
+	{ID: "lounge", Name: "Lounge", X: 198, Y: 168, W: 138, H: 96, Doors: []Door{{Side: "top", At: 84, W: 18}}, Lockable: true},
+	{ID: "game", Name: "Game room", X: 342, Y: 192, W: 132, H: 72, Doors: []Door{{Side: "top", At: 108, W: 18}}, Lockable: true},
 	// east wing
-	{ID: "media", Name: "Media room", X: 504, Y: 144, W: 192, H: 120, Doors: []Door{{Side: "top", At: 84, W: 24}}},
-	{ID: "booth-1", Name: "Focus booth 1", X: 714, Y: 150, W: 54, H: 60, Doors: []Door{{Side: "bottom", At: 18, W: 18}}},
-	{ID: "booth-2", Name: "Focus booth 2", X: 774, Y: 150, W: 54, H: 60, Doors: []Door{{Side: "bottom", At: 18, W: 18}}},
-	{ID: "booth-3", Name: "Focus booth 3", X: 834, Y: 150, W: 54, H: 60, Doors: []Door{{Side: "bottom", At: 18, W: 18}}},
+	{ID: "media", Name: "Media room", X: 504, Y: 144, W: 192, H: 120, Doors: []Door{{Side: "top", At: 84, W: 24}}, Lockable: true},
+	{ID: "booth-1", Name: "Focus booth 1", X: 714, Y: 150, W: 54, H: 60, Doors: []Door{{Side: "bottom", At: 18, W: 18}}, Lockable: true},
+	{ID: "booth-2", Name: "Focus booth 2", X: 774, Y: 150, W: 54, H: 60, Doors: []Door{{Side: "bottom", At: 18, W: 18}}, Lockable: true},
+	{ID: "booth-3", Name: "Focus booth 3", X: 834, Y: 150, W: 54, H: 60, Doors: []Door{{Side: "bottom", At: 18, W: 18}}, Lockable: true},
 	// south wing
 	{ID: "townhall", Name: "Town hall", X: 12, Y: 306, W: 270, H: 138, Doors: []Door{{Side: "top", At: 120, W: 30}},
 		Stage: &Rect{X: 24, Y: 312, W: 246, H: 40}},

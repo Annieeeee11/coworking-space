@@ -183,6 +183,14 @@ func main() {
 		go w.Run(ctx, dbPath)
 	}
 
+	// sign in with GitHub, when a GitHub OAuth app is configured
+	hub.Auth = NewAuth(os.Getenv("GITHUB_CLIENT_ID"), os.Getenv("GITHUB_CLIENT_SECRET"), os.Getenv("SESSION_SECRET"), hub.profiles)
+	if hub.Auth.Enabled() {
+		log.Printf("sign in with GitHub: on")
+		if os.Getenv("SESSION_SECRET") == "" {
+			log.Printf("SESSION_SECRET is not set: people will be signed out whenever the server restarts")
+		}
+	}
 	allowOrigin(*devOrigin)
 	mux := http.NewServeMux()
 	mux.Handle("/", frontend())
@@ -196,6 +204,7 @@ func main() {
 	api := &API{Hub: hub, Office: office, AllowAny: *allowAny || *public}
 	mux.HandleFunc("/api/people", api.People)
 	mux.HandleFunc("/api/chat", api.Chat)
+	hub.Auth.Routes(mux)
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte("ok")) })
 
 	srv := &http.Server{Addr: *listen, Handler: withCORS(mux), ReadHeaderTimeout: 10 * time.Second}

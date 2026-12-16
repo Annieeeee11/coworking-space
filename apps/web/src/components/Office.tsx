@@ -12,6 +12,7 @@ import { VideoTiles } from "./VideoTiles";
 import { MeetingView } from "./MeetingView";
 import { MediaDock } from "./MediaDock";
 import { VoiceHint } from "./VoiceHint";
+import { Joystick } from "./Joystick";
 import { AgentCard } from "./AgentCard";
 import { Toasts } from "./Toasts";
 import { JoinDialog } from "./JoinDialog";
@@ -89,6 +90,7 @@ export function Office() {
         <AgentCard />
         <Toasts />
         <VoiceHint />
+        <Joystick />
         <MediaDock />
       </main>
       <JoinDialog />

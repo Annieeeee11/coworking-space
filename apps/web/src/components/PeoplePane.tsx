@@ -4,8 +4,8 @@ import clsx from "clsx";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
 const noop = () => () => {};
-import { Check, Copy, DoorOpen, Hand, MapPin, MessageCircle, Search } from "lucide-react";
-import { openDM, STATUS, toast, useOffice } from "@/lib/store";
+import { BellRing, Check, Copy, DoorOpen, Footprints, Hand, Lock, MapPin, MessageCircle, Search } from "lucide-react";
+import { knockOn, openDM, STATUS, toast, useOffice } from "@/lib/store";
 import type { Person } from "@/lib/types";
 import { Avatar, Button, IconButton, SectionTitle, StatusDot } from "./ui";
 import { StatusMenu } from "./StatusMenu";
@@ -14,6 +14,7 @@ export function PeoplePane() {
   const [q, setQ] = useState("");
   const me = useOffice((s) => s.me);
   const people = useOffice((s) => s.people);
+  const locks = useOffice((s) => s.locks);
   const rooms = useOffice((s) => s.rooms);
   const game = useOffice((s) => s.game);
 
@@ -40,11 +41,15 @@ export function PeoplePane() {
           {rooms.map((r) => {
             const inside = everyone.filter((p) => p.room === r.id);
             const here = me?.room === r.id;
+            const shut = !here && !!locks[r.id] && !locks[r.id].includes(me?.id ?? "");
             return (
               <button
                 key={r.id}
                 disabled={!me || here}
-                onClick={() => game?.walkToRoom(r.id)}
+                onClick={() => {
+                  if (shut) knockOn(r.id);
+                  game?.walkToRoom(r.id); // a locked room: walks to its door, and in once let in
+                }}
                 className={clsx(
                   "group flex flex-col gap-2 rounded-xl border p-2.5 text-left transition",
                   here ? "border-accent/50 bg-accent/10" : "border-line bg-raised/60 hover:border-white/15 hover:bg-raised",
@@ -52,7 +57,7 @@ export function PeoplePane() {
                 )}
               >
                 <div className="flex items-center gap-1.5 text-[13px] font-semibold">
-                  <DoorOpen size={14} className={here ? "text-accent" : "text-faint"} />
+                  {locks[r.id] ? <Lock size={13} className="text-[#f2b544]" aria-label="Locked" /> : <DoorOpen size={14} className={here ? "text-accent" : "text-faint"} />}
                   <span className="truncate">{r.name}</span>
                 </div>
                 <div className="flex h-6 items-center justify-between">
@@ -63,7 +68,7 @@ export function PeoplePane() {
                     {inside.length === 0 && <span className="text-[11.5px] text-faint">Empty</span>}
                   </div>
                   <span className={clsx("text-[11px] font-semibold", here ? "text-accent" : "text-dim opacity-0 group-hover:opacity-100")}>
-                    {here ? "You're here" : "Go →"}
+                    {here ? "You're here" : shut ? "Knock" : "Go →"}
                   </span>
                 </div>
               </button>
@@ -88,6 +93,7 @@ export function PeoplePane() {
 function PersonRow({ p, roomLabel }: { p: Person & { self?: boolean }; roomLabel?: string }) {
   const game = useOffice((s) => s.game);
   const flash = useOffice((s) => s.flashId === p.id);
+  const followingThem = useOffice((s) => s.following?.id === p.id);
   const [menu, setMenu] = useState(false);
 
   return (
@@ -120,6 +126,12 @@ function PersonRow({ p, roomLabel }: { p: Person & { self?: boolean }; roomLabel
           </IconButton>
           <IconButton label={`Walk to ${p.name}`} className="size-8" onClick={() => game?.locate(p.id, true)}>
             <MapPin size={15} />
+          </IconButton>
+          <IconButton label={followingThem ? `Stop following ${p.name}` : `Follow ${p.name}`} className={clsx("size-8", followingThem && "bg-accent/15 text-accent")} onClick={() => game?.follow(followingThem ? null : p.id)}>
+            <Footprints size={15} />
+          </IconButton>
+          <IconButton label={`Ask ${p.name} to come over`} className="size-8" onClick={() => game?.summon(p.id) && toast({ title: `Asked ${p.name} to come over` }, 2500, false)}>
+            <BellRing size={15} />
           </IconButton>
         </div>
       )}

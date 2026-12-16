@@ -4,6 +4,7 @@
 // about changes through the `ui` callbacks.
 /* eslint-disable */
 import { hearing as hearingRules, focusBlocks } from './hearing.js';
+import { decodeLook } from './looks.js';
 
 export function createGame(cv, { backend = '', ui }) {
 const cleanups = [];
@@ -98,6 +99,8 @@ function block(x, y, w, h) {
       if (cx >= 0 && cy >= 0 && cx < GW && cy < GH) blocked[cy * GW + cx] = 1;
 }
 function isBlocked(x, y) { const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL); return cx < 0 || cy < 0 || cx >= GW || cy >= GH || !!blocked[cy * GW + cx]; }
+// isBlocked plus doors locked against me
+function meBlocked(x, y) { return isBlocked(x, y) || !!shut[Math.floor(y / CELL) * GW + Math.floor(x / CELL)]; }
 
 const desks = [];
 function addPod(x0, deskY, pod) { for (let i = 0; i < 6; i++) { const x = x0 + i * 28; desks.push({ x, y: deskY, pod, seat: { x: x + 12, y: deskY + 22 }, owner: null, prop: hash(pod + i + 'd' + deskY) % 6 }); } }
@@ -146,18 +149,52 @@ function applyRooms(list) {
     const c0 = Math.floor(r.x / CELL), c1 = Math.floor((r.x + r.w - 1) / CELL);
     const r0 = Math.floor(r.y / CELL), r1 = Math.floor((r.y + r.h - 1) / CELL);
     const top = doorSpans(r, 'top'), bot = doorSpans(r, 'bottom'), lef = doorSpans(r, 'left'), rig = doorSpans(r, 'right');
+    r.doorCells = []; // the gaps, which a lock closes
+    const wall = (i, door) => { if (door) r.doorCells.push(i); else blocked[i] = 1; };
     for (let cx = c0; cx <= c1; cx++) {
       const off = cx * CELL - r.x;
-      if (!inDoor(top, off)) blocked[r0 * GW + cx] = 1;
-      if (!inDoor(bot, off) && r1 < GH) blocked[r1 * GW + cx] = 1;
+      wall(r0 * GW + cx, inDoor(top, off));
+      if (r1 < GH) wall(r1 * GW + cx, inDoor(bot, off));
     }
     for (let cy = r0; cy <= r1; cy++) {
       const off = cy * CELL - r.y;
-      if (!inDoor(lef, off)) blocked[cy * GW + c0] = 1;
-      if (!inDoor(rig, off)) blocked[cy * GW + c1] = 1;
+      wall(cy * GW + c0, inDoor(lef, off));
+      wall(cy * GW + c1, inDoor(rig, off));
     }
   }
   bakedBucket = -1; // rebake with walls
+  refreshShut();
+}
+
+// ---------- private rooms ----------
+// locks: room id -> ids of the people allowed in. A locked room's doors are
+// walls for me (only me: bots and others walk as before) unless I was let in,
+// or I'm already inside and need to get out.
+let locks = {}, myGeoRoom = '';
+let heldTarget = null; // where I was walking when a locked door stopped me
+const shut = new Uint8Array(GW * GH);
+const lockedOut = (r) => !!r && !!locks[r.id] && !locks[r.id].includes(selfId);
+function refreshShut() {
+  shut.fill(0);
+  for (const r of ROOMS) if (r.doorCells && lockedOut(r) && r.id !== myGeoRoom) for (const i of r.doorCells) shut[i] = 1;
+}
+function applyLocks(next) {
+  const before = JSON.stringify(locks);
+  locks = next || {};
+  if (JSON.stringify(locks) === before) return;
+  refreshShut();
+  if (me && heldTarget && !lockedOut(heldTarget.r)) { // let in: carry on to where I was going
+    const t = heldTarget; heldTarget = null;
+    goTo(me, t.x, t.y);
+  } else if (me && !heldTarget && me.final && !me.arrived) goTo(me, me.final.x, me.final.y); // a door shut on my way: go round, or stop at it
+  ui.setLocks && ui.setLocks(locks);
+}
+// For my walks: a spot in a room I'm locked out of becomes its door.
+function entryFor(x, y) {
+  const r = roomAt(x, y);
+  if (!lockedOut(r) || r.id === myGeoRoom) return { x, y, r: null };
+  const d = doorPoint(r);
+  return { x: d.x, y: d.y, r };
 }
 const lamps = [[100, 80], [380, 80], [100, 150], [241, 104], [262, 214], [390, 212], [100, 222], [450, 160], [207, 176]];
 
@@ -230,7 +267,7 @@ function nearestFree(cx, cy) {
   }
   return [cx, cy];
 }
-function findPath(x0, y0, x1, y1) {
+function findPath(x0, y0, x1, y1, extra = null) {
   const [sx, sy] = nearestFree(...cellOf(x0, y0)), [tx, ty] = nearestFree(...cellOf(x1, y1));
   const N = GW * GH, start = sy * GW + sx, goal = ty * GW + tx;
   if (start === goal) return [];
@@ -253,7 +290,7 @@ function findPath(x0, y0, x1, y1) {
       const nx = cx + dx, ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
       const ni = ny * GW + nx;
-      if (blocked[ni] || closed[ni]) continue;
+      if (blocked[ni] || closed[ni] || (extra && extra[ni])) continue;
       if (dx && dy && (blocked[cy * GW + nx] || blocked[ny * GW + cx])) continue;
       const ng = g[cur] + (dx && dy ? Math.SQRT2 : 1);
       if (ng < g[ni]) { g[ni] = ng; f[ni] = ng + hf(ni); came[ni] = cur; push(ni); }
@@ -279,6 +316,8 @@ const PLAYER_LOOKS = {
   cat: { key: 'p-cat', type: 'cat', label: 'cat', fur: '#f0a04b', light: '#fbe3c4', shirt: '#8a7cf0', pants: '#4a4060', shoes: '#2b2233' },
   robot: { key: 'p-robot', type: 'robot', label: 'robot', shirt: '#9aa4b4', pants: '#7a8494', shoes: '#4b5366' },
 };
+// a preset name or a custom look code (looks.js)
+const lookOf = (name) => PLAYER_LOOKS[name] || decodeLook(name) || PLAYER_LOOKS.simple;
 
 // ---------- sprites ----------
 const spriteCache = new Map();
@@ -714,7 +753,14 @@ const myKey = () => localStorage.getItem('cw.key') || '';
 const particles = [];
 
 function makeMover(x, y, speed) { return { x, y, path: [], final: null, arrived: true, dir: 'down', walkT: 0, speed }; }
-function goTo(m, x, y) { m.path = findPath(m.x, m.y, x, y); m.final = { x, y }; m.arrived = false; }
+function goTo(m, x, y) {
+  if (m === me) {
+    const e = entryFor(x, y);
+    if (e.r) { heldTarget = { x, y, r: e.r }; x = e.x; y = e.y; ui.lockedOut && ui.lockedOut(e.r.id, e.r.name); }
+    m.path = findPath(m.x, m.y, x, y, shut);
+  } else m.path = findPath(m.x, m.y, x, y);
+  m.final = { x, y }; m.arrived = false;
+}
 function step(m, dt) {
   let moving = false, budget = m.speed * dt;
   while (budget > 0) {
@@ -837,11 +883,31 @@ function visitorLook(login, bot) {
   const r = rng(hash(login) || 3), p = (a) => a[Math.floor(r() * a.length)];
   return { key: 'gh-' + hash(login), type: 'human', skin: p(GH_SKIN), hair: p(GH_HAIR), style: Math.floor(r() * 4), shirt: p(GH_SHIRT), pants: '#3b4256', shoes: '#2b2233' };
 }
+// GitHub logins of people in the office (signed in), so someone who is here
+// in person isn't also drawn as a repo visitor: their activity shows over
+// their own character instead.
+let presentLogins = new Set(), lastRepo = null;
+const seenActions = new Map(); // login -> last action time shown over a present person
+function personByLogin(login) {
+  const l = login.toLowerCase();
+  if (me && myLogin && myLogin.toLowerCase() === l) return me;
+  for (const p of people.values()) if (p.login && p.login.toLowerCase() === l) return p;
+  return null;
+}
+let myLogin = '';
 function setRepo(repo) {
   if (!repo) return;
+  lastRepo = repo;
   repoName = repo.name || '';
   const rr = roomById('repo'); if (rr) rr.label = 'repo · ' + (repoName.split('/')[1] || repoName);
-  const list = (repo.actors || []).slice(0, boardSeats.length);
+  const all = repo.actors || [];
+  for (const gh of all) {
+    const p = presentLogins.has(gh.login.toLowerCase()) && personByLogin(gh.login);
+    if (!p) continue;
+    if (seenActions.has(gh.login) && seenActions.get(gh.login) !== gh.at && !firstRepo) p.bubble = { text: clipText(gh.action, 26), until: performance.now() + 5000 };
+    seenActions.set(gh.login, gh.at);
+  }
+  const list = all.filter((gh) => !presentLogins.has(gh.login.toLowerCase())).slice(0, boardSeats.length);
   const keep = new Set(list.map((a) => 'gh:' + a.login));
   for (const [id, v] of visitors) if (!keep.has(id) && !v.leaving) { v.leaving = true; v.seat = null; goTo(v, DOOR.x, DOOR.y); }
   const taken = new Set([...visitors.values()].filter((v) => v.seat).map((v) => v.seat));
@@ -875,7 +941,7 @@ function homeSpot() {
   return { x: 241, y: 108 };
 }
 function newPerson(p) {
-  const look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple;
+  const look = lookOf(p.look);
   const x = p.x || DOOR.x, y = p.y || DOOR.y;
   return { id: p.id, name: p.name, look, x, y, tx: x, ty: y, dir: p.dir || 'down', walkT: 0, pose: 'stand', bubble: null, emote: null, pendingVisit: null, status: p.status || 'active', room: p.room || '', pingUntil: 0, desk: p.desk ?? -1, mic: !!p.mic, cam: !!p.cam, screen: !!p.screen };
 }
@@ -885,11 +951,14 @@ function reconcilePeople(list) {
     if (p.id === selfId) continue;
     seen.add(p.id);
     const cur = people.get(p.id);
-    if (!cur) { people.set(p.id, newPerson(p)); }
-    else { cur.name = p.name; cur.look = PLAYER_LOOKS[p.look] || PLAYER_LOOKS.simple; cur.status = p.status || 'active'; cur.room = p.room || ''; cur.desk = p.desk ?? -1; cur.mic = !!p.mic; cur.cam = !!p.cam; cur.screen = !!p.screen; }
+    if (!cur) { people.set(p.id, Object.assign(newPerson(p), { login: p.login || '' })); }
+    else { cur.login = p.login || ''; cur.name = p.name; cur.look = lookOf(p.look); cur.status = p.status || 'active'; cur.room = p.room || ''; cur.desk = p.desk ?? -1; cur.mic = !!p.mic; cur.cam = !!p.cam; cur.screen = !!p.screen; }
   }
   for (const id of [...people.keys()]) if (!seen.has(id)) people.delete(id);
   const mine = list.find((p) => p.id === selfId);
+  myLogin = (mine && mine.login) || '';
+  const logins = new Set(list.filter((p) => p.login).map((p) => p.login.toLowerCase()));
+  if ([...logins].join() !== [...presentLogins].join()) { presentLogins = logins; if (lastRepo) setRepo(lastRepo); }
   if (mine) {
     myRoom = mine.room || '';
     myDesk = mine.desk ?? -1;
@@ -927,20 +996,50 @@ function startVisit(a, clip) {
   if (a.mode === 'sleep') { a.bang = now + 1500; say(a, pick(WAKE_LINES), 2000); a.busyUntil = now + 20000; a.lastEventAt = now; }
   return me.visit;
 }
+// ---------- following someone ----------
+let followId = null, followRepathAt = 0;
+function setFollow(id) {
+  const next = id && people.has(id) ? id : null;
+  if (next === followId) return;
+  followId = next;
+  ui.setFollowing && ui.setFollowing(followId, followId ? people.get(followId).name : '');
+}
+// a walk you chose replaces following and any walk a locked door stopped
+function userWalk() { setFollow(null); heldTarget = null; }
+function updateFollow(now) {
+  const p = followId && people.get(followId);
+  if (!p) { if (followId) setFollow(null); return; }
+  if (now < followRepathAt) return;
+  followRepathAt = now + 350;
+  if (dist(me, p) < 18) { if (!me.arrived) { me.path = []; me.final = null; me.arrived = true; } return; }
+  const target = { x: p.x + (me.x < p.x ? -12 : 12), y: p.y + 2 };
+  if (!me.final || dist(me.final, target) > 8) goTo(me, target.x, target.y);
+}
+
+// joystick on touch screens: a direction, each axis -1..1
+let stick = { x: 0, y: 0 };
+
 function updateMe(dt, now) {
   let kx = 0, ky = 0;
   if (keys.has('arrowleft') || keys.has('a')) kx -= 1;
   if (keys.has('arrowright') || keys.has('d')) kx += 1;
   if (keys.has('arrowup') || keys.has('w')) ky -= 1;
   if (keys.has('arrowdown') || keys.has('s')) ky += 1;
+  let speedK = 1;
+  if (!kx && !ky && (stick.x || stick.y)) { // the joystick steers like the keys; a small push walks slower
+    kx = stick.x; ky = stick.y; speedK = Math.min(1, Math.hypot(kx, ky));
+  }
+  const gr = (roomAt(me.x, me.y) || {}).id || '';
+  if (gr !== myGeoRoom) { myGeoRoom = gr; refreshShut(); }
   let moving = false;
   if (kx || ky) {
     // keyboard wins: cancel click-walks (a visit in progress keeps its target but you steer)
-    me.path = []; me.final = null; me.arrived = true;
+    me.path = []; me.final = null; me.arrived = true; heldTarget = null;
+    if (followId) setFollow(null);
     if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off');
-    const len = Math.hypot(kx, ky), sx = kx / len * PLAYER_SPEED * dt, sy = ky / len * PLAYER_SPEED * dt;
-    if (!isBlocked(me.x + sx, me.y)) me.x += sx;
-    if (!isBlocked(me.x, me.y + sy)) me.y += sy;
+    const len = Math.hypot(kx, ky), sx = kx / len * PLAYER_SPEED * speedK * dt, sy = ky / len * PLAYER_SPEED * speedK * dt;
+    if (!meBlocked(me.x + sx, me.y)) me.x += sx;
+    if (!meBlocked(me.x, me.y + sy)) me.y += sy;
     me.x = Math.max(4, Math.min(BW - 4, me.x)); me.y = Math.max(33, Math.min(BH - 4, me.y));
     me.dir = Math.abs(kx) > Math.abs(ky) ? (kx > 0 ? 'right' : 'left') : (ky > 0 ? 'down' : 'up');
     me.walkT += dt; moving = true;
@@ -963,6 +1062,7 @@ function updateMe(dt, now) {
         }
       }
     } else if (v && v.phase === 'talking' && now - v.t > 4600) me.visit = null;
+    else if (followId) updateFollow(now);
     moving = step(me, dt);
   }
   me.pose = moving ? 'walk' : 'stand';
@@ -1000,13 +1100,14 @@ function handle(msg) {
     case 'hello':
       selfId = msg.self; mode = msg.mode || 'live'; policy = msg.policy || 'owner';
       applyRooms(msg.rooms);
+      applyLocks(msg.locks);
       applyDesks(msg.desks);
       if (msg.ice) iceServers = msg.ice;
       setOwners(msg.owners || []);
       setRepo(msg.repo);
       if (me) me.id = selfId;
       ui.setMode(mode, policy);
-      ui.setRooms(ROOMS.map((r) => ({ id: r.id, name: r.name })));
+      ui.setRooms(ROOMS.map((r) => ({ id: r.id, name: r.name, lockable: !!r.lockable })));
       reconcileBots(msg.bots || [], !firstHello);
       reconcilePeople(msg.people || []);
       ui.chatHistory(msg.chat || []);
@@ -1024,6 +1125,11 @@ function handle(msg) {
     case 'chat': if (msg.msg) onChat(msg.msg); break;
     case 'room': onRoom(msg); break;
     case 'wave': onWave(msg); break;
+    case 'locks': applyLocks(msg.locks); break;
+    case 'knock': ui.knock && ui.knock(msg.from, msg.name, msg.room); break;
+    case 'admitted': ui.admitted && ui.admitted(msg.room, msg.name, (roomById(msg.room) || {}).name || 'the room'); break;
+    case 'lockedBy': ui.lockedBy && ui.lockedBy(msg.name, msg.on); break;
+    case 'summon': ui.summoned && ui.summoned(msg.from, msg.name); break;
     case 'chatError': ui.chatError(msg.error || 'not sent'); break;
     case 'rtc': ui.rtc && ui.rtc(msg.from, msg.data); break;
     case 'reaction': ui.reaction && ui.reaction(msg.channel, msg.id, msg.reactions || null); break;
@@ -1162,7 +1268,7 @@ listen(window, 'blur', () => keys.clear());
 
 function emote(name) { if (me && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'emote', emote: name })); }
 function joinAs(name, lookName) {
-  const look = PLAYER_LOOKS[lookName] || PLAYER_LOOKS.simple;
+  const look = lookOf(lookName);
   localStorage.setItem('cw.name', name); localStorage.setItem('cw.look', lookName);
   if (!me) { const h = homeSpot(); me = Object.assign(makeMover(h.x, h.y, PLAYER_SPEED), { id: selfId, visit: null, bubble: null, emote: null, pose: 'stand' }); }
   me.name = name; me.look = look; me.lookName = lookName;
@@ -1185,14 +1291,23 @@ function walkToRoom(id) {
   const r = roomById(id); if (!me || !r) return;
   if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off');
   const d = r.doors[0], inside = d.side === 'top' ? { x: r.x + d.at + d.w / 2, y: r.y + 16 } : { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+  userWalk();
   goTo(me, inside.x, inside.y);
 }
 function locate(id, walk) {
   const p = people.get(id); if (!p) return;
   p.pingUntil = performance.now() + 2400;
-  if (walk && me) { if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off'); goTo(me, p.x + (me.x < p.x ? -12 : 12), p.y); }
+  if (walk && me) { if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off'); userWalk(); goTo(me, p.x + (me.x < p.x ? -12 : 12), p.y); }
 }
 function wave(id) { if (me && ws && ws.readyState === 1 && people.has(id)) { ws.send(JSON.stringify({ type: 'wave', to: id })); return true; } return false; }
+function send(msg) { if (!me || !ws || ws.readyState !== 1) return false; ws.send(JSON.stringify(msg)); return true; }
+// summon: ask someone to come over (they choose whether to walk)
+function summon(id) { return people.has(id) && send({ type: 'summon', to: id }); }
+function followPerson(id) {
+  if (!me) return;
+  if (id && me.visit && me.visit.phase === 'going') cancelVisit('you walked off');
+  setFollow(id); followRepathAt = 0;
+}
 function sendChat(channel, to, text) {
   text = (text || '').trim();
   if (!text || !me || !ws || ws.readyState !== 1) return false;
@@ -1239,8 +1354,8 @@ function fullURL(look) { const c = mk(16, 20); c.getContext('2d').drawImage(spri
 function publishMe() { ui.setMe(me ? { id: selfId, name: me.name, lookName: me.lookName, avatar: headURL(me.look), status: myStatus, room: myRoom } : null); }
 let lastPeopleKey = '';
 function publishPeople() {
-  const list = [...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: headURL(p.look), status: p.status || 'active', room: p.room || '', mic: !!p.mic, cam: !!p.cam, screen: !!p.screen, place: placeAt(p.x, p.y) }));
-  const key = JSON.stringify(list.map((p) => [p.id, p.name, p.status, p.room, p.mic, p.cam, p.screen, p.place, p.avatar.length]));
+  const list = [...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: headURL(p.look), status: p.status || 'active', room: p.room || '', mic: !!p.mic, cam: !!p.cam, screen: !!p.screen, login: p.login || '', place: placeAt(p.x, p.y) }));
+  const key = JSON.stringify(list.map((p) => [p.id, p.name, p.status, p.room, p.mic, p.cam, p.screen, p.login, p.place, p.avatar.length]));
   if (key === lastPeopleKey) return;
   lastPeopleKey = key;
   ui.setPeople(list);
@@ -1422,7 +1537,7 @@ function frame(now) {
   }
   for (const r of ROOMS) {
     const n = (me && myRoom === r.id ? 1 : 0) + [...people.values()].filter((p) => p.room === r.id).length;
-    const t = (r.label || r.name.toLowerCase()) + (n ? ' · ' + n : '');
+    const t = (locks[r.id] ? '🔒 ' : '') + (r.label || r.name.toLowerCase()) + (n ? ' · ' + n : '');
     ctx.font = 'bold 7px monospace';
     const w = ctx.measureText(t).width + 6;
     drawTag(r.x + 6 + w / 2, r.y + 7, t, n ? { bg: '#2f9e63e8', fg: '#fff' } : { bg: '#ffffffd0', fg: '#5b5f7a' });
@@ -1522,7 +1637,7 @@ function attachMinimap(c) {
   c.width = Math.round(W / 4); c.height = Math.round(H / 4);
   listen(c, 'click', (e) => {
     const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
-    if (me && !isBlocked(x, y)) { goTo(me, x, y); follow = true; panTarget = null; }
+    if (me && !isBlocked(x, y)) { userWalk(); goTo(me, x, y); follow = true; panTarget = null; }
     else panTarget = { x, y };
   });
 }
@@ -1583,6 +1698,7 @@ function places() {
   return out;
 }
 function goToPlace(id) {
+  userWalk();
   if (!me) return;
   if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off');
   follow = true; panTarget = null;
@@ -1619,9 +1735,16 @@ return {
   zoomIn: () => setZoom(1), zoomOut: () => setZoom(-1),
   recenter: () => { follow = true; panTarget = null; },
   attachMinimap, places, goToPlace, sendSignal, setMedia, setLevel, canHear,
+  summon, follow: followPerson, following: () => followId,
+  lockRoom: (on) => send({ type: 'lock', on: !!on }),
+  knock: (room) => send({ type: 'knock', room }),
+  admit: (id) => send({ type: 'admit', to: id }),
+  locks: () => locks,
+  setStick: (x, y) => { stick = { x: Math.max(-1, Math.min(1, x || 0)), y: Math.max(-1, Math.min(1, y || 0)) }; },
   iceServers: () => iceServers,
   leave() { if (ws) { ws.onclose = null; ws.close(); } stopped = true; },
   looks: () => Object.entries(PLAYER_LOOKS).map(([key, l]) => ({ key, label: l.label, preview: fullURL(l) })),
+  previewLook: (code) => fullURL(lookOf(code)),
   savedProfile: () => ({ name: localStorage.getItem('cw.name') || '', look: localStorage.getItem('cw.look') || 'hoodie' }),
   destroy() { stopped = true; if (ws) { ws.onclose = null; ws.close(); } for (const f of cleanups) f(); },
 };

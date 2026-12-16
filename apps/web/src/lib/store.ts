@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import type { Agent, ChatMessage, Game, Look, Me, Owner, Person, Reactions, Room, Status, Visitor, Voice } from "./types";
+import type { Agent, ChatMessage, Game, Look, Me, Owner, Person, Locks, Reactions, Room, Status, Visitor, Voice } from "./types";
 import { mentions } from "./chat";
 import { desktopNotify, notifyOn } from "./notify";
 
@@ -93,6 +93,18 @@ interface State {
   left: boolean;
   voice: Voice;
   notify: boolean; // desktop notifications
+  auth: { loaded: boolean; enabled: boolean; account: Account | null };
+  locks: Locks;
+  following: { id: string; name: string } | null;
+}
+
+/** A signed-in GitHub account and the profile saved with it. */
+export interface Account {
+  id: string;
+  login: string;
+  avatar: string;
+  name: string;
+  look: string;
 }
 
 export const useOffice = create<State>(() => ({
@@ -144,6 +156,9 @@ export const useOffice = create<State>(() => ({
   left: false,
   voice: { onStage: false, spotlight: [], blocked: [] },
   notify: false,
+  auth: { loaded: false, enabled: false, account: null },
+  locks: {},
+  following: null,
 }));
 
 export function setTheme(theme: Theme) {
@@ -280,6 +295,14 @@ export function dismissToast(id: number) {
   set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
 }
 
+let lastLockedOut = { room: "", t: 0 };
+
+/** Knock on a locked room; the people inside get a "Let in" button. */
+export function knockOn(room: string) {
+  lastLockedOut = { room, t: Date.now() }; // you know it's locked: no "is locked" pop-up too
+  if (get().game?.knock(room)) toast({ title: "You knocked 🚪", body: "Waiting for someone inside to let you in." }, 3500, false);
+}
+
 // ---------- engine callbacks ----------
 export const uiBridge = {
   setConnected: (connected: boolean) => set({ connected }),
@@ -309,7 +332,10 @@ export const uiBridge = {
   setOwners: (owners: Owner[]) => set({ owners }),
   setMyOwner: (myOwner: { id: string; name: string } | null) => set({ myOwner }),
   setSelected: (selectedId: string | null) => set({ selectedId, prompt: null }),
-  needJoin: () => set({ joinOpen: true }),
+  needJoin: () => {
+    joinWanted = true;
+    decideJoin();
+  },
   chatHistory: (msgs: ChatMessage[]) => updateTab("office", (t) => ({ ...t, log: msgs.slice(-OFFICE_MAX), unread: 0 })),
   chat: (m: ChatMessage) => {
     const s = get();
@@ -364,6 +390,30 @@ export const uiBridge = {
     toast({ title: `${msg.name} waved at you 👋`, avatar: p?.avatar, action: { label: "Wave back", run: () => get().game?.wave(msg.from) } });
     if (get().me?.status !== "focus") desktopNotify(`${msg.name} waved at you 👋`, "Open the office to wave back.");
   },
+  setLocks: (locks: Locks) => set({ locks }),
+  knock: (from: string, name: string) => {
+    const p = get().people.find((x) => x.id === from);
+    toast({ title: `${name} is knocking 🚪`, body: "They'd like to join this room.", avatar: p?.avatar, action: { label: "Let in", run: () => get().game?.admit(from) } }, 10000);
+    if (get().me?.status !== "focus") desktopNotify(`${name} is knocking`, "Open the office to let them in.");
+  },
+  admitted: (_room: string, by: string, roomName: string) => {
+    toast({ title: `${by} let you into ${roomName}`, body: "Walk in when you're ready." }, 5000);
+  },
+  lockedBy: (name: string, on: boolean) => {
+    toast({ title: on ? `${name} locked this room 🔒` : `${name} unlocked this room`, body: on ? "Others have to knock to come in." : undefined }, 3500, false);
+  },
+  lockedOut: (room: string, roomName: string) => {
+    const now = Date.now();
+    if (lastLockedOut.room === room && now - lastLockedOut.t < 5000) return;
+    lastLockedOut = { room, t: now };
+    toast({ title: `${roomName} is locked 🔒`, body: "Knock and someone inside can let you in.", action: { label: "Knock", run: () => knockOn(room) } }, 6000, false);
+  },
+  summoned: (from: string, name: string) => {
+    const p = get().people.find((x) => x.id === from);
+    toast({ title: `${name} is asking you to come over`, avatar: p?.avatar, action: { label: "Walk over", run: () => get().game?.locate(from, true) } }, 10000);
+    if (get().me?.status !== "focus") desktopNotify(`${name} is asking you to come over`, "Open the office to walk over.");
+  },
+  setFollowing: (id: string | null, name: string) => set({ following: id ? { id, name } : null }),
   flashPerson: (id: string) => {
     showPane("people");
     set({ flashId: id });
@@ -401,6 +451,45 @@ export function closeMeeting() {
 }
 export function togglePin(key: string) {
   set((s) => ({ pinned: s.pinned === key ? null : key }));
+}
+
+// ---------- accounts ----------
+let joinWanted = false;
+let backendBase = "";
+
+// Signed in with a saved look: walk straight in as that character. Otherwise
+// show the welcome dialog. Waits for both the office and /api/me.
+function decideJoin() {
+  const s = get();
+  if (!joinWanted || !s.auth.loaded || !s.game) return;
+  joinWanted = false;
+  const a = s.auth.account;
+  if (a && a.name && a.look) s.game.join(a.name, a.look);
+  else set({ joinOpen: true });
+}
+
+export async function loadAccount(backend = "") {
+  backendBase = backend;
+  let auth: State["auth"] = { loaded: true, enabled: false, account: null };
+  try {
+    const r = await fetch(backend + "/api/me", { credentials: "same-origin" });
+    if (r.ok) {
+      const j = await r.json();
+      auth = { loaded: true, enabled: !!j.enabled, account: j.account ?? null };
+    }
+  } catch {
+    // an older server without accounts: everyone is a guest
+  }
+  set({ auth });
+  decideJoin();
+}
+
+/** Where "Sign in with GitHub" goes. */
+export const signInURL = () => backendBase + "/auth/github";
+
+export async function signOut() {
+  await fetch(backendBase + "/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+  location.reload();
 }
 
 /** Reads the saved desktop-notification choice into the store. */
