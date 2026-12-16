@@ -15,7 +15,8 @@ const ROWS: [string[], string][] = [
   [["P"], "People and rooms"],
   [["G"], "Agents list"],
   [["V"], "Meeting view: everyone's video and screens, big"],
-  [["1", "2", "3", "4"], "Wave, heart, coffee, party"],
+  [["H"], "Raise or lower your hand"],
+  [["1", "…", "8"], "Wave, heart, coffee, party, clap, thumbs up, laugh, wow"],
   [["M"], "Sound on or off"],
   [["Esc"], "Close the card, or leave a text box"],
 ];
@@ -30,6 +31,8 @@ const TIPS = [
   ["👋", "In People, hover over someone to wave, send a direct message or walk to them."],
   ["🎯", "Set your status to Focus to block calls from people walking by and mute pop-ups. Meeting rooms still connect."],
   ["💬", "In chat, type @ to mention someone, and hover a message to react."],
+  ["✋", "In a meeting, raise your hand (H): everyone sees the order hands went up. Rooms have a timer in the pill above the bar."],
+  ["🚫", "Someone bothering you? Their ⋯ menu in People has Block: you stop seeing their messages and hearing them."],
 ];
 
 export function HelpDialog() {

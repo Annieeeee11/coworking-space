@@ -13,6 +13,8 @@ import { MeetingView } from "./MeetingView";
 import { MediaDock } from "./MediaDock";
 import { VoiceHint } from "./VoiceHint";
 import { Joystick } from "./Joystick";
+import { Announcement } from "./Announcement";
+import { MapEditor } from "./MapEditor";
 import { AgentCard } from "./AgentCard";
 import { Toasts } from "./Toasts";
 import { JoinDialog } from "./JoinDialog";
@@ -52,6 +54,7 @@ export function Office() {
         if (s.meeting) closeMeeting();
         else openMeeting();
       }
+      else if (k === "h" && s.me) s.game?.raiseHand(!s.mine.hand)
       else if (k === "?" || (k === "/" && e.shiftKey)) useOffice.setState({ helpOpen: true });
       else if (k === "enter" && s.selectedId && s.me) { e.preventDefault(); useOffice.setState({ cardFocus: s.cardFocus + 1 }); }
     };
@@ -65,6 +68,22 @@ export function Office() {
     stopRTC();
     useOffice.getState().game?.leave();
   }, [left]);
+
+  const kicked = useOffice((s) => s.kicked);
+  useEffect(() => {
+    if (kicked) stopRTC();
+  }, [kicked]);
+  if (kicked)
+    return (
+      <div className="grid h-dvh place-items-center bg-base p-6 text-center">
+        <div>
+          <div className="text-5xl">🚪</div>
+          <h1 className="mt-4 text-[22px] font-bold tracking-tight">{kicked.by ? `${kicked.by} removed you from the office` : "You were removed from the office"}</h1>
+          <p className="mt-1.5 text-[14px] text-dim">You can come back in about {kicked.minutes} minutes.</p>
+          <Button variant="ghost" className="mt-6 h-11 px-6 text-[14px]" onClick={() => location.reload()}>Try again</Button>
+        </div>
+      </div>
+    );
 
   if (left)
     return (
@@ -89,6 +108,8 @@ export function Office() {
         <MeetingView />
         <AgentCard />
         <Toasts />
+        <Announcement />
+        <MapEditor />
         <VoiceHint />
         <Joystick />
         <MediaDock />

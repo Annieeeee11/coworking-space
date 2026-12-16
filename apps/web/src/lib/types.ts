@@ -19,6 +19,9 @@ export interface Person {
   cam?: boolean;
   screen?: boolean; // sharing their screen
   login?: string; // GitHub login, when signed in
+  hand?: number; // when they raised their hand (ms), 0 if down
+  muted?: boolean; // by an admin
+  admin?: boolean;
   place?: string;
 }
 
@@ -128,6 +131,26 @@ export interface UI {
   lockedOut(room: string, roomName: string): void;
   summoned(from: string, name: string): void;
   setFollowing(id: string | null, name: string): void;
+  setAdmin(admin: boolean): void;
+  setMine(m: { hand: number; muted: boolean; admin: boolean }): void;
+  kicked(by: string, minutes: number): void;
+  muted(on: boolean, by: string): void;
+  chatDeleted(channel: string, id: string): void;
+  announce(name: string, text: string): void;
+  modNote(text: string): void;
+  setTimer(timer: { end: number; by: string } | null, by: string): void;
+  emote(id: string, e: string): void;
+  setMapCount(n: number): void;
+  editorSelected(o: { id: string; kind: string; label: string; text: string } | null): void;
+  editorKind(kind: string | null): void;
+  editorExit(): void;
+}
+
+/** One kind of thing the map editor can place. */
+export interface ObjectKind {
+  kind: string;
+  label: string;
+  preview: string; // data URL
 }
 
 // what the engine says about voice right now
@@ -173,5 +196,17 @@ export interface Game {
   admit(id: string): boolean;
   locks(): Locks;
   setStick(x: number, y: number): void; // joystick, each axis -1..1
+  mod(action: "kick" | "mute" | "unmute" | "lowerHand" | "delete" | "announce" | "unlock", fields?: Record<string, string>): boolean;
+  isAdmin(): boolean;
+  raiseHand(on: boolean): boolean;
+  startTimer(seconds: number): boolean; // 0 stops it
+  setBlocked(list: { name: string; login?: string }[]): void;
+  setEditor(on: boolean): void;
+  editorKind(kind: string | null): void;
+  editorDelete(): void;
+  editorDeselect(): void;
+  editorText(text: string): void;
+  editorClear(): void;
+  objectKinds(): ObjectKind[];
   leave(): void;
 }

@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { DoorOpen, Hash, SendHorizontal, SmilePlus, X } from "lucide-react";
+import { DoorOpen, Hash, SendHorizontal, SmilePlus, Trash2, X } from "lucide-react";
 import { closeTab, react, reactChannel, sendChat, switchTab, useOffice } from "@/lib/store";
 import { mentionQuery, mentions, pieces, REACTIONS } from "@/lib/chat";
 import type { ChatMessage, Person, Reactions } from "@/lib/types";
@@ -58,6 +58,8 @@ function Log({ log, kind, label }: { log: ChatMessage[]; kind: string; label: st
   const myName = useOffice((s) => s.me?.name ?? "");
   const names = useMemo(() => [myName, ...people.map((p) => p.name)], [myName, people]);
   const canReact = reactChannel(kind) !== null && !!meId;
+  const game = useOffice((s) => s.game);
+  const canDelete = useOffice((s) => s.admin) && reactChannel(kind) !== null; // admins remove office and room messages
   const [picker, setPicker] = useState<string | null>(null); // message id with the emoji picker open
 
   useLayoutEffect(() => {
@@ -122,18 +124,29 @@ function Log({ log, kind, label }: { log: ChatMessage[]; kind: string; label: st
               </p>
               {canReact && <ReactionChips reactions={m.reactions} myName={myName} onToggle={(e) => react(kind, m.id, e)} />}
             </div>
-            {canReact && (
-              <button
-                onClick={() => setPicker((x) => (x === m.id ? null : m.id))}
-                title="Add a reaction"
-                aria-label="Add a reaction"
-                className={clsx(
-                  "absolute top-0.5 right-1 grid size-7 place-items-center rounded-lg border border-line bg-panel text-dim shadow-sm transition hover:text-fg",
-                  picker === m.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+            {(canReact || canDelete) && (
+              <div className={clsx("absolute top-0.5 right-1 flex gap-1 transition", picker === m.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100")}>
+                {canDelete && (
+                  <button
+                    onClick={() => game?.mod("delete", { channel: reactChannel(kind) ?? "office", id: m.id })}
+                    title="Remove this message for everyone (admin)"
+                    aria-label="Remove this message"
+                    className="grid size-7 place-items-center rounded-lg border border-line bg-panel text-dim shadow-sm transition hover:text-danger"
+                  >
+                    <Trash2 size={14} />
+                  </button>
                 )}
-              >
-                <SmilePlus size={14} />
-              </button>
+                {canReact && (
+                  <button
+                    onClick={() => setPicker((x) => (x === m.id ? null : m.id))}
+                    title="Add a reaction"
+                    aria-label="Add a reaction"
+                    className="grid size-7 place-items-center rounded-lg border border-line bg-panel text-dim shadow-sm transition hover:text-fg"
+                  >
+                    <SmilePlus size={14} />
+                  </button>
+                )}
+              </div>
             )}
             {picker === m.id && (
               <EmojiPicker

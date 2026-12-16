@@ -314,6 +314,7 @@ function readMeters() {
 export function startRTC() {
   rtcHooks.nearby = onNearby;
   rtcHooks.gains = onGains;
+  rtcHooks.micOff = () => void setMic(false);
   rtcHooks.signal = (from, data) => { onSignal(from, data).catch(() => close(from)); };
   return stopRTC;
 }
@@ -328,6 +329,6 @@ export function stopRTC() {
   meterTimer = null;
   meters.clear();
   set({ mic: false, cam: false, screen: false, local: null, localScreen: null, streams: {}, screens: {}, speaking: {} });
-  rtcHooks.nearby = rtcHooks.signal = rtcHooks.gains = undefined;
+  rtcHooks.nearby = rtcHooks.signal = rtcHooks.gains = rtcHooks.micOff = undefined;
   gains = {};
 }

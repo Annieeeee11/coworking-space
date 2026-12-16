@@ -70,6 +70,20 @@ A pnpm monorepo:
   Wave back" pop-up), 💬 message, 📍 walk to them, 👣 follow them around (move yourself
   to stop), or 🔔 ask them to come over (they get a "Walk over" button). Clicking a person on the map finds
   them in the panel.
+- **Meetings:** raise your hand (`H` or ✋ in the bar; everyone sees the order hands went
+  up, on tiles and in People), react with 1–8 (the emoji also pops up on your video
+  tile), and start a 5–45 minute timer from the room pill that everyone in the room sees.
+- **Block:** anyone's ⋯ menu in People has Block. You stop seeing their messages and
+  bubbles and stop hearing them. It's kept in your browser only; undo in Settings.
+- **Admins** (the office host, and GitHub logins in `ADMINS` once sign-in is on): from a
+  person's ⋯ menu, mute them (no mic, no chat, others stop hearing them) or remove them
+  for 10 minutes (by account when signed in, else by address); hover a message to remove
+  it for everyone; post an announcement from Settings (a banner for everyone); unlock any
+  room; lower hands.
+- **Map editor** (admins): the pencil in the left rail. Pick a plant, couch, table, rug,
+  lamp, bookshelf, whiteboard, sign and more, click the floor to place it, drag to move,
+  arrow keys nudge, Delete removes, signs take a short text. Everyone sees changes live;
+  they're saved with the chat history (`map_objects` table). Red areas block walking.
 - The panel header says **Live** or **Demo · sample agents**.
 
 - **Working** (session active or new messages): walks to their desk and types. Tool calls
@@ -280,6 +294,8 @@ own character instead of as a separate visitor in the repo corner.
 2. Copy the **Client ID**, then **Generate a new client secret**.
 3. In Render's **Environment** tab, set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` and
    save. Keep the secret out of git and chats. `SESSION_SECRET` is generated for you.
+4. To moderate and edit the map on the live office, set `ADMINS` to your GitHub login
+   (several: comma-separated), then sign in.
 
 Signing in only reads the public profile (id, login, name, avatar). The GitHub token is
 used once and thrown away; the office keeps a signed cookie with the account id. Profiles

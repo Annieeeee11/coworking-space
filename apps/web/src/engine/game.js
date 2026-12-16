@@ -5,6 +5,7 @@
 /* eslint-disable */
 import { hearing as hearingRules, focusBlocks } from './hearing.js';
 import { decodeLook } from './looks.js';
+import { KINDS, boundsOf, footOf, hitObject } from './objects.js';
 
 export function createGame(cv, { backend = '', ui }) {
 const cleanups = [];
@@ -189,6 +190,118 @@ function applyLocks(next) {
   } else if (me && !heldTarget && me.final && !me.arrived) goTo(me, me.final.x, me.final.y); // a door shut on my way: go round, or stop at it
   ui.setLocks && ui.setLocks(locks);
 }
+// ---------- placed objects (map editor) ----------
+// Admins place furniture on top of the built-in office. Solid ones block
+// walking along their footprint, for everyone.
+let mapObjs = [], baseBlocked = null;
+function applyMap(list) {
+  mapObjs = (list || []).filter((o) => KINDS[o.kind]);
+  if (!baseBlocked) baseBlocked = blocked.slice(); // the office without objects
+  blocked.set(baseBlocked);
+  for (const o of mapObjs) { const f = footOf(o); if (f) block(f.x, f.y, f.w, f.h); }
+  if (edit.sel && !mapObjs.some((o) => o.id === edit.sel)) editSelect(null);
+  else if (edit.sel) editSelect(edit.sel); // refresh what the panel shows
+  if (me && me.final && !me.arrived) goTo(me, me.final.x, me.final.y); // walk round anything new
+  ui.setMapCount && ui.setMapCount(mapObjs.length);
+}
+function drawObject(o, alpha = 1) {
+  const k = KINDS[o.kind], b = boundsOf(o); if (!k) return;
+  const x0 = Math.round(b.x), y0 = Math.round(b.y);
+  if (alpha !== 1) ctx.globalAlpha = alpha;
+  if (!k.flat) { ctx.fillStyle = '#00000022'; ctx.beginPath(); ctx.ellipse(Math.round(o.x), Math.round(o.y), k.w / 2, 2, 0, 0, 7); ctx.fill(); }
+  k.draw((px, py, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x0 + Math.round(px), y0 + Math.round(py), Math.round(w), Math.round(h)); });
+  if (k.text) drawTag(Math.round(o.x), y0 + 4, (o.text || 'sign'), { bg: '#fff8e0f0', fg: INK });
+  ctx.globalAlpha = 1;
+}
+
+// editor: on, the kind to place (or null), the selected object, a drag in progress
+const edit = { on: false, kind: null, sel: null, drag: null, hover: null };
+// a small picture of a kind, for the editor's palette
+const previews = {};
+function objectPreview(kind) {
+  if (previews[kind]) return previews[kind];
+  const k = KINDS[kind], c = document.createElement('canvas'); c.width = k.w; c.height = k.h;
+  const g = c.getContext('2d');
+  k.draw((px, py, w, h, col) => { g.fillStyle = col; g.fillRect(Math.round(px), Math.round(py), Math.round(w), Math.round(h)); });
+  if (k.text) { g.fillStyle = '#fff8e0'; g.fillRect(0, 0, k.w, 7); g.fillStyle = INK; g.fillRect(1, 3, k.w - 2, 1); }
+  return (previews[kind] = c.toDataURL());
+}
+function editSelect(id) {
+  edit.sel = id;
+  const o = id && mapObjs.find((q) => q.id === id);
+  ui.editorSelected && ui.editorSelected(o ? { ...o, label: KINDS[o.kind].label, text: o.text || '' } : null);
+}
+function setEditor(on) {
+  edit.on = !!on; edit.drag = null; edit.hover = null;
+  if (!on) { edit.kind = null; editSelect(null); }
+  cv.style.cursor = on ? 'crosshair' : '';
+}
+function mapSend(op, fields) { return send({ type: 'map', op, ...fields }); }
+function editDelete() { if (edit.sel) { mapSend('del', { id: edit.sel }); editSelect(null); } }
+const snap = (v) => Math.round(v);
+// pointer: press on an object to select and drag it; press on empty floor to
+// place the chosen kind there.
+function editDown(e) {
+  if (!edit.on || e.button !== 0) return;
+  const p = toWorld(e);
+  const hit = hitObject(mapObjs, p.x, p.y);
+  if (hit) {
+    editSelect(hit.id);
+    edit.drag = { id: hit.id, dx: hit.x - p.x, dy: hit.y - p.y, x: hit.x, y: hit.y, moved: false };
+    cv.setPointerCapture(e.pointerId);
+  } else if (edit.kind && p.y > 31) {
+    mapSend('add', { kind: edit.kind, x: snap(p.x), y: snap(p.y), text: KINDS[edit.kind].text ? 'Hello!' : '' });
+    sfx.blip();
+  } else editSelect(null);
+}
+function editMove(e) {
+  if (!edit.on) return;
+  const p = toWorld(e);
+  edit.hover = p;
+  const d = edit.drag; if (!d) return;
+  d.x = snap(p.x + d.dx); d.y = snap(Math.max(32, p.y + d.dy)); d.moved = true;
+}
+function editUp() {
+  const d = edit.drag; edit.drag = null;
+  if (!d || !d.moved) return;
+  const o = mapObjs.find((q) => q.id === d.id); if (o) { o.x = d.x; o.y = d.y; } // show it there until the server echoes
+  mapSend('move', { id: d.id, x: d.x, y: d.y });
+}
+function editKey(e) {
+  if (!edit.on) return false;
+  if (e.key === 'Escape') { if (edit.sel || edit.kind) { edit.kind = null; editSelect(null); ui.editorKind && ui.editorKind(null); } else ui.editorExit && ui.editorExit(); return true; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && edit.sel) { editDelete(); return true; }
+  const nudge = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[e.key.toLowerCase()];
+  if (nudge && edit.sel) {
+    const o = mapObjs.find((q) => q.id === edit.sel); if (!o) return true;
+    const step = e.shiftKey ? 8 : 1;
+    o.x += nudge[0] * step; o.y = Math.max(32, o.y + nudge[1] * step);
+    mapSend('move', { id: o.id, x: o.x, y: o.y });
+    return true;
+  }
+  return false;
+}
+function drawEditor(now) {
+  // footprints of everything, so you can see what blocks walking
+  ctx.fillStyle = 'rgba(224,72,78,0.18)';
+  for (const o of mapObjs) { const f = footOf(o); if (f) ctx.fillRect(Math.round(f.x), Math.round(f.y), Math.round(f.w), Math.round(f.h)); }
+  const d = edit.drag;
+  if (d) { const o = mapObjs.find((q) => q.id === d.id); if (o) drawObject({ ...o, x: d.x, y: d.y }, 0.85); }
+  const sel = edit.sel && mapObjs.find((q) => q.id === edit.sel);
+  if (sel) {
+    const b = boundsOf(d && d.id === sel.id ? { ...sel, x: d.x, y: d.y } : sel);
+    ctx.strokeStyle = '#f2b544'; ctx.lineWidth = 1; ctx.setLineDash([2, 2]); ctx.lineDashOffset = -Math.floor(now / 120) % 4;
+    ctx.strokeRect(Math.round(b.x) - 1.5, Math.round(b.y) - 1.5, Math.round(b.w) + 3, Math.round(b.h) + 3);
+    ctx.setLineDash([]);
+  }
+  if (edit.kind && edit.hover && !d && !hitObject(mapObjs, edit.hover.x, edit.hover.y)) drawObject({ kind: edit.kind, x: snap(edit.hover.x), y: snap(edit.hover.y), text: 'Hello!' }, 0.5);
+}
+listen(cv, 'pointerdown', editDown);
+listen(cv, 'pointermove', editMove);
+listen(cv, 'pointerup', editUp);
+listen(cv, 'pointercancel', () => { edit.drag = null; });
+listen(cv, 'pointerleave', () => { edit.hover = null; });
+
 // For my walks: a spot in a room I'm locked out of becomes its door.
 function entryFor(x, y) {
   const r = roomAt(x, y);
@@ -951,12 +1064,13 @@ function reconcilePeople(list) {
     if (p.id === selfId) continue;
     seen.add(p.id);
     const cur = people.get(p.id);
-    if (!cur) { people.set(p.id, Object.assign(newPerson(p), { login: p.login || '' })); }
-    else { cur.login = p.login || ''; cur.name = p.name; cur.look = lookOf(p.look); cur.status = p.status || 'active'; cur.room = p.room || ''; cur.desk = p.desk ?? -1; cur.mic = !!p.mic; cur.cam = !!p.cam; cur.screen = !!p.screen; }
+    if (!cur) { people.set(p.id, Object.assign(newPerson(p), { login: p.login || '', hand: p.hand || 0, muted: !!p.muted, admin: !!p.admin })); }
+    else { cur.login = p.login || ''; cur.hand = p.hand || 0; cur.muted = !!p.muted; cur.admin = !!p.admin; cur.name = p.name; cur.look = lookOf(p.look); cur.status = p.status || 'active'; cur.room = p.room || ''; cur.desk = p.desk ?? -1; cur.mic = !!p.mic; cur.cam = !!p.cam; cur.screen = !!p.screen; }
   }
   for (const id of [...people.keys()]) if (!seen.has(id)) people.delete(id);
   const mine = list.find((p) => p.id === selfId);
   myLogin = (mine && mine.login) || '';
+  if (mine) { myHand = mine.hand || 0; const k = [myHand, !!mine.muted, !!mine.admin].join(); if (k !== lastMineKey) { lastMineKey = k; ui.setMine && ui.setMine({ hand: myHand, muted: !!mine.muted, admin: !!mine.admin }); } }
   const logins = new Set(list.filter((p) => p.login).map((p) => p.login.toLowerCase()));
   if ([...logins].join() !== [...presentLogins].join()) { presentLogins = logins; if (lastRepo) setRepo(lastRepo); }
   if (mine) {
@@ -996,6 +1110,15 @@ function startVisit(a, clip) {
   if (a.mode === 'sleep') { a.bang = now + 1500; say(a, pick(WAKE_LINES), 2000); a.busyUntil = now + 20000; a.lastEventAt = now; }
   return me.visit;
 }
+// ---------- blocking (this browser only) ----------
+// Blocked people: no chat from them, no bubbles, no calls. By GitHub login
+// when they have one, else by name.
+let blockList = [];
+const lower = (s) => (s || '').toLowerCase();
+function isBlocked2(p) { return blockList.some((b) => (b.login && p.login ? lower(b.login) === lower(p.login) : lower(b.name) === lower(p.name))); }
+function isBlockedName(name) { return blockList.some((b) => lower(b.name) === lower(name)); }
+let amAdmin = false, myHand = 0, lastMineKey = '';
+
 // ---------- following someone ----------
 let followId = null, followRepathAt = 0;
 function setFollow(id) {
@@ -1102,6 +1225,7 @@ function handle(msg) {
       applyRooms(msg.rooms);
       applyLocks(msg.locks);
       applyDesks(msg.desks);
+      applyMap(msg.map);
       if (msg.ice) iceServers = msg.ice;
       setOwners(msg.owners || []);
       setRepo(msg.repo);
@@ -1118,6 +1242,8 @@ function handle(msg) {
     case 'roster': if (msg.owners) setOwners(msg.owners); reconcileBots(msg.bots || [], true); break;
     case 'you':
       myOwner = msg.owner || null; ui.setMyOwner(myOwner); setOwners(owners); publishAgents();
+      amAdmin = !!msg.admin; if (!amAdmin && edit.on) setEditor(false);
+      ui.setAdmin && ui.setAdmin(amAdmin);
       if (mediaState.mic || mediaState.cam || mediaState.screen) setMedia(mediaState.mic, mediaState.cam, mediaState.screen); // after a reconnect the server starts with everything off
       break;
     case 'repo': setRepo(msg.repo); break;
@@ -1126,6 +1252,13 @@ function handle(msg) {
     case 'room': onRoom(msg); break;
     case 'wave': onWave(msg); break;
     case 'locks': applyLocks(msg.locks); break;
+    case 'map': applyMap(msg.objects); break;
+    case 'timer': if (msg.room === myRoom) ui.setTimer && ui.setTimer(msg.timer || null, msg.by || ''); break;
+    case 'kicked': stopped = true; if (ws) { ws.onclose = null; ws.close(); } ui.kicked && ui.kicked(msg.by || '', msg.minutes || 10); break;
+    case 'muted': ui.muted && ui.muted(!!msg.on, msg.by || ''); break;
+    case 'chatDeleted': ui.chatDeleted && ui.chatDeleted(msg.channel, msg.id); break;
+    case 'announce': if (!isBlockedName(msg.name)) ui.announce && ui.announce(msg.name || '', msg.text || ''); break;
+    case 'modNote': ui.modNote && ui.modNote(msg.text || ''); break;
     case 'knock': ui.knock && ui.knock(msg.from, msg.name, msg.room); break;
     case 'admitted': ui.admitted && ui.admitted(msg.room, msg.name, (roomById(msg.room) || {}).name || 'the room'); break;
     case 'lockedBy': ui.lockedBy && ui.lockedBy(msg.name, msg.on); break;
@@ -1141,7 +1274,7 @@ function handle(msg) {
     }
     case 'emote': {
       const p = msg.id === selfId ? me : people.get(msg.id);
-      if (p) { p.emote = { e: msg.emote, until: now + 2600 }; if (p !== me) sfx.pop(); }
+      if (p) { p.emote = { e: msg.emote, until: now + 2600 }; if (p !== me && !isBlocked2(p)) sfx.pop(); if (p === me || !isBlocked2(p)) ui.emote && ui.emote(msg.id, msg.emote); }
       break;
     }
     case 'visit': {
@@ -1225,6 +1358,7 @@ function sendPrompt(text) {
 // canvas click → select an agent or visitor, find a person, or walk there
 ctx.font = 'bold 7px monospace';
 listen(cv, 'click', (e) => {
+  if (edit.on) return; // the editor handles pointer events itself
   const { x: mx, y: my } = toWorld(e);
   panTarget = null; follow = true;
   let best = null;
@@ -1246,13 +1380,15 @@ listen(cv, 'click', (e) => {
   for (const p of people.values()) if (Math.abs(mx - p.x) <= 7 && my >= p.y - 20 && my <= p.y + 2) { ui.flashPerson(p.id); p.pingUntil = performance.now() + 1200; sfx.blip(); return; }
   if (me && my > 31) {
     if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off');
+    userWalk();
     goTo(me, mx, my);
     particles.push({ x: mx, y: my, vx: 0, vy: 0, life: 0.4, c: '#f2b544', ring: true });
   }
 });
-const EMOTES = { 1: 'wave', 2: 'heart', 3: 'coffee', 4: 'party' };
+const EMOTES = { 1: 'wave', 2: 'heart', 3: 'coffee', 4: 'party', 5: 'clap', 6: 'thumbs', 7: 'laugh', 8: 'wow' };
 const typingNow = () => { const a = document.activeElement; return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable); };
 listen(window, 'keydown', (e) => {
+  if (!typingNow() && editKey(e)) { e.preventDefault(); return; }
   if (e.key === 'Escape') { if (typingNow()) document.activeElement.blur(); else select(null); return; }
   if (typingNow() || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -1323,6 +1459,8 @@ function react(channel, id, emoji) {
 }
 function onChat(m) {
   if (m.channel.startsWith('room:') && m.channel !== 'room:' + myRoom) return;
+  const sender = people.get(m.from);
+  if (m.from !== selfId && (sender ? isBlocked2(sender) : isBlockedName(m.name))) return; // blocked: not shown, not heard
   if (m.channel !== 'dm') { // spoken out loud: a bubble over the speaker
     const p = m.from === selfId ? me : people.get(m.from);
     if (p) p.bubble = { text: clipText(m.text, 26), until: performance.now() + 5000 };
@@ -1332,6 +1470,7 @@ function onChat(m) {
 }
 function onRoom(msg) {
   myRoom = msg.room || '';
+  ui.setTimer && ui.setTimer(myRoom ? msg.timer || null : null, msg.timer ? msg.timer.by : '');
   if (myRoom && myStatus !== 'focus') sfx.chime();
   ui.room(myRoom, msg.chat || []);
   publishMe(); publishPeople();
@@ -1354,8 +1493,8 @@ function fullURL(look) { const c = mk(16, 20); c.getContext('2d').drawImage(spri
 function publishMe() { ui.setMe(me ? { id: selfId, name: me.name, lookName: me.lookName, avatar: headURL(me.look), status: myStatus, room: myRoom } : null); }
 let lastPeopleKey = '';
 function publishPeople() {
-  const list = [...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: headURL(p.look), status: p.status || 'active', room: p.room || '', mic: !!p.mic, cam: !!p.cam, screen: !!p.screen, login: p.login || '', place: placeAt(p.x, p.y) }));
-  const key = JSON.stringify(list.map((p) => [p.id, p.name, p.status, p.room, p.mic, p.cam, p.screen, p.login, p.place, p.avatar.length]));
+  const list = [...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: headURL(p.look), status: p.status || 'active', room: p.room || '', mic: !!p.mic, cam: !!p.cam, screen: !!p.screen, login: p.login || '', hand: p.hand || 0, muted: !!p.muted, admin: !!p.admin, place: placeAt(p.x, p.y) }));
+  const key = JSON.stringify(list.map((p) => [p.id, p.name, p.status, p.room, p.mic, p.cam, p.screen, p.login, p.hand, p.muted, p.admin, p.place, p.avatar.length]));
   if (key === lastPeopleKey) return;
   lastPeopleKey = key;
   ui.setPeople(list);
@@ -1424,7 +1563,22 @@ function drawDots(x, y, t) {
   ctx.fillStyle = '#fff'; rrect(ctx, x - 6, y - 7, 13, 7, 3); ctx.fill(); ctx.strokeStyle = INK; ctx.stroke();
   for (let i = 0; i < 3; i++) { ctx.fillStyle = Math.floor(t / 250) % 3 === i ? INK : '#9a96a8'; ctx.fillRect(x - 3 + i * 3, y - 4, 2, 2); }
 }
+const EMOJI_EMOTES = { clap: '👏', thumbs: '👍', laugh: '😂', wow: '😮' };
+function drawHand(x, y, t) {
+  const bob = Math.round(Math.sin(t / 220) * 1);
+  ctx.fillStyle = '#f2b544'; rrect(ctx, x - 6, y - 11 + bob, 13, 11, 4); ctx.fill(); ctx.strokeStyle = INK; ctx.stroke();
+  const P = (px, py, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x - 6 + px, y - 11 + bob + py, w, h); };
+  P(3, 4, 6, 5, '#f6d3b3'); P(3, 2, 1, 3, '#f6d3b3'); P(5, 1, 1, 4, '#f6d3b3'); P(7, 1, 1, 4, '#f6d3b3'); P(9, 5, 1, 2, '#f6d3b3');
+}
 function drawEmote(x, y, e, t) {
+  if (EMOJI_EMOTES[e]) {
+    const bob = Math.round(Math.sin(t / 150) * 1.5);
+    ctx.fillStyle = '#fff'; rrect(ctx, x - 7, y - 12 + bob, 15, 12, 4); ctx.fill(); ctx.strokeStyle = INK; ctx.stroke();
+    ctx.font = '9px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(EMOJI_EMOTES[e], x + 0.5, y - 5.5 + bob);
+    ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic'; ctx.font = 'bold 7px monospace';
+    return;
+  }
   const bob = Math.round(Math.sin(t / 150) * 1.5);
   ctx.fillStyle = '#fff'; rrect(ctx, x - 6, y - 11 + bob, 13, 11, 4); ctx.fill(); ctx.strokeStyle = INK; ctx.stroke();
   const P = (px, py, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x - 6 + px, y - 11 + bob + py, w, h); };
@@ -1547,10 +1701,15 @@ function frame(now) {
   const sel = selectedId && agents.get(selectedId);
   if (sel) { ctx.strokeStyle = '#f2b544'; ctx.lineWidth = 1; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now / 200); ctx.beginPath(); ctx.ellipse(Math.round(sel.x) + 0.5, Math.round(sel.y) + 0.5, 8, 3.5, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1; }
 
-  // entities, back to front
+  // placed things lying flat (rugs) go under everyone
+  for (const o of mapObjs) if (KINDS[o.kind].flat && !(edit.drag && edit.drag.id === o.id)) drawObject(o);
+
+  // entities and placed things, back to front
   const ents = [...agents.values(), ...people.values(), ...visitors.values()]; if (me) ents.push(me);
+  for (const o of mapObjs) if (!KINDS[o.kind].flat && !(edit.drag && edit.drag.id === o.id)) ents.push({ obj: o, y: o.y, x: o.x });
   ents.sort((p, q) => p.y - q.y);
   for (const e of ents) {
+    if (e.obj) { drawObject(e.obj); continue; }
     const fr = e.pose === 'walk' ? Math.floor(e.walkT * 8) % 2 : e.pose === 'type' ? Math.floor(now / 160 + hash(e.id) % 7) % 2 : 0;
     const isAgent = !!e.bot;
     ctx.fillStyle = isAgent ? '#2a223333' : '#00000026'; ctx.beginPath(); ctx.ellipse(Math.round(e.x), Math.round(e.y), 5, 2, 0, 0, 7); ctx.fill();
@@ -1570,6 +1729,7 @@ function frame(now) {
     ctx.globalCompositeOperation = 'lighter';
     const glow = (x, y, r, a, c = '255,214,140') => { const gr = ctx.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(${c},${a})`); gr.addColorStop(1, `rgba(${c},0)`); ctx.fillStyle = gr; ctx.fillRect(x - r, y - r, r * 2, r * 2); };
     for (const [x, y] of lamps) glow(x, y, 34, dark * 0.35);
+    for (const o of mapObjs) if (KINDS[o.kind].glow) glow(o.x, o.y - 17, 26, dark * 0.4);
     for (const d of desks) { const a = d.owner && agents.get(d.owner); if (a && a.mode === 'work' && a.arrived) glow(d.x + 12, d.y + 4, 14, dark * 0.5, '140,190,255'); }
     glow(450, 230, 20, dark * 0.5, '200,120,255');
     ctx.globalCompositeOperation = 'source-over';
@@ -1591,8 +1751,11 @@ function frame(now) {
     ctx.fillStyle = p.c; ctx.fillRect(Math.round(p.x), Math.round(p.y), 1, 1);
   }
 
+  if (edit.on) drawEditor(now);
+
   // overlays: icons, tags, bubbles
   for (const e of ents) {
+    if (e.obj) continue;
     const x = Math.round(e.x), headY = headOf(e), y = Math.round(e.y);
     if (e.bot) {
       if (e.mode === 'sleep' && e.arrived && now >= e.holdUntil) drawZzz(x, y, now + hash(e.id) % 1000);
@@ -1613,12 +1776,15 @@ function frame(now) {
         const t = 1 - (e.pingUntil - now) / 2400, r = 6 + (t * 3 % 1) * 10;
         ctx.strokeStyle = '#f2b544'; ctx.globalAlpha = 1 - (t * 3 % 1); ctx.beginPath(); ctx.ellipse(x + 0.5, y + 0.5, r, r * 0.45, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
       }
-      if (e.emote && e.emote.until > now) drawEmote(x, headY - 11, e.emote.e, now);
+      const blockedP = !self && isBlocked2(e);
+      if (e.emote && e.emote.until > now && !blockedP) drawEmote(x, headY - 11, e.emote.e, now);
+      else if (self ? myHand : e.hand) drawHand(x, headY - 11, now);
       const lvl = self ? speakLevel(null) : speakLevel(e.id);
       if (lvl > 0.04) { ctx.strokeStyle = '#3fb950'; ctx.globalAlpha = Math.min(1, lvl * 3); ctx.beginPath(); ctx.ellipse(x + 0.5, y + 0.5, 7 + lvl * 4, 3 + lvl * 1.5, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1; }
     }
   }
   for (const e of ents) {
+    if (e.obj) continue;
     if (e.bubble && e.bubble.until > now) drawBubble(Math.round(e.x), headOf(e) - 10, e.bubble.text);
     else if (e.bubble) e.bubble = null;
   }
@@ -1667,7 +1833,7 @@ function publishPlace() { if (!me) return; const p = placeAt(me.x, me.y); if (p 
 // ---------- who you hear, and how loud (rules in hearing.js) ----------
 let nearSet = new Set();
 const meVoice = () => ({ x: me.x, y: me.y, room: myRoom, status: myStatus });
-const peopleVoice = () => [...people.values()].map((p) => ({ id: p.id, x: p.tx, y: p.ty, room: p.room, status: p.status })); // latest reported spot, even when we aren't drawing
+const peopleVoice = () => [...people.values()].filter((p) => !isBlocked2(p)).map((p) => ({ id: p.id, x: p.tx, y: p.ty, room: p.room, status: p.status })); // latest reported spot, even when we aren't drawing
 function hearing() {
   if (!me) return { ids: [], gains: {}, blocked: [], spotlight: [], onStage: false };
   return hearingRules(meVoice(), peopleVoice(), myRoom ? roomById(myRoom) : null, nearSet);
@@ -1675,6 +1841,7 @@ function hearing() {
 let lastNear = '', lastVoice = '', lastGains = {};
 function publishNearby() {
   const h = hearing(), k = h.ids.join(',');
+  for (const id of h.ids) if (people.get(id)?.muted) h.gains[id] = 0; // muted by an admin: not heard
   if (k !== lastNear) { lastNear = k; nearSet = new Set(h.ids); ui.setNearby && ui.setNearby(h.ids); }
   // volumes change smoothly as people walk: only pass on real changes
   if (h.ids.some((id) => Math.abs((lastGains[id] ?? -1) - h.gains[id]) > 0.02) || Object.keys(lastGains).length !== h.ids.length) {
@@ -1686,7 +1853,7 @@ function publishNearby() {
   if (vk !== lastVoice) { lastVoice = vk; ui.setVoice && ui.setVoice(voice); }
 }
 // the media layer asks before answering a call: Focus may have started since it was offered
-function canHear(id) { const p = people.get(id); if (!me) return false; return p ? !focusBlocks(meVoice(), { room: p.room, status: p.status }) : myStatus !== 'focus'; } // unknown yet: their join is still on its way
+function canHear(id) { const p = people.get(id); if (!me) return false; if (p && isBlocked2(p)) return false; return p ? !focusBlocks(meVoice(), { room: p.room, status: p.status }) : myStatus !== 'focus'; } // unknown yet: their join is still on its way
 // speaking levels, fed by the media layer
 const levels = new Map();
 function speakLevel(id) { return levels.get(id || 'me') || 0; }
@@ -1740,6 +1907,22 @@ return {
   knock: (room) => send({ type: 'knock', room }),
   admit: (id) => send({ type: 'admit', to: id }),
   locks: () => locks,
+  // admins
+  mod: (action, fields = {}) => send({ type: 'mod', action, ...fields }),
+  isAdmin: () => amAdmin,
+  // meetings
+  raiseHand: (on) => send({ type: 'hand', on: !!on }),
+  startTimer: (seconds) => send({ type: 'timer', seconds: Math.max(0, Math.round(seconds)) }),
+  // blocking
+  setBlocked: (list) => { blockList = Array.isArray(list) ? list : []; publishNearby(); },
+  // map editor
+  setEditor,
+  editorKind: (kind) => { edit.kind = kind && KINDS[kind] ? kind : null; if (edit.kind) editSelect(null); },
+  editorDelete: editDelete,
+  editorDeselect: () => editSelect(null),
+  editorText: (text) => { if (edit.sel) mapSend('text', { id: edit.sel, text }); },
+  editorClear: () => mapSend('clear', {}),
+  objectKinds: () => Object.entries(KINDS).map(([kind, k]) => ({ kind, label: k.label, preview: objectPreview(kind) })),
   setStick: (x, y) => { stick = { x: Math.max(-1, Math.min(1, x || 0)), y: Math.max(-1, Math.min(1, y || 0)) }; },
   iceServers: () => iceServers,
   leave() { if (ws) { ws.onclose = null; ws.close(); } stopped = true; },

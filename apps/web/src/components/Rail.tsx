@@ -1,9 +1,9 @@
 "use client";
 
 import clsx from "clsx";
-import { Bell, Bot, CircleHelp, Map as MapIcon, MessageSquare, Search, Settings, Users } from "lucide-react";
+import { Bell, Bot, CircleHelp, Map as MapIcon, MessageSquare, PencilRuler, Search, Settings, Users } from "lucide-react";
 import type { ReactNode } from "react";
-import { togglePane, totalUnread, useOffice, type Pane } from "@/lib/store";
+import { openEditor, togglePane, totalUnread, useOffice, type Pane } from "@/lib/store";
 import { Badge } from "./ui";
 
 // The left icon rail: one button per panel, plus search, map and settings.
@@ -14,6 +14,8 @@ export function Rail() {
   const activity = useOffice((s) => s.activityUnread);
   const minimap = useOffice((s) => s.minimap);
   const mode = useOffice((s) => s.mode);
+  const admin = useOffice((s) => s.admin);
+  const editing = useOffice((s) => s.editor.open);
 
   const panel = (id: Pane, label: string, icon: ReactNode, badge?: number, amber?: boolean) => (
     <RailButton label={label} active={pane === id} onClick={() => togglePane(id)} badge={badge} amber={amber}>
@@ -38,6 +40,11 @@ export function Rail() {
       {panel("people", "People (P)", <Users size={20} />)}
       {panel("agents", "Agents (G)", <Bot size={20} />, needYou, true)}
       {panel("activity", "Activity", <Bell size={20} />, activity)}
+      {admin && (
+        <RailButton label={editing ? "Done editing the map" : "Edit the map (admin)"} active={editing} onClick={() => openEditor(!editing)}>
+          <PencilRuler size={20} />
+        </RailButton>
+      )}
       <div className="flex-1" />
       <RailButton label="Shortcuts (?)" onClick={() => useOffice.setState({ helpOpen: true })}>
         <CircleHelp size={20} />

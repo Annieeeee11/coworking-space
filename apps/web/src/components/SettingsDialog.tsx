@@ -2,8 +2,8 @@
 
 import clsx from "clsx";
 import { useEffect, useState } from "react";
-import { Moon, Sun, X } from "lucide-react";
-import { setTheme, useOffice, type Theme } from "@/lib/store";
+import { Megaphone, Moon, PencilRuler, Sun, Unlock, X } from "lucide-react";
+import { openEditor, setTheme, unblockPerson, useOffice, type Theme } from "@/lib/store";
 import { devices, listDevices, pickDevice } from "@/lib/rtc";
 import { notifySupported, setNotify } from "@/lib/notify";
 
@@ -77,6 +77,9 @@ function Settings() {
           {notifyErr && <p className="text-[12px] text-danger">{notifyErr}</p>}
           <p className="text-[12px] text-faint">For direct messages, @mentions and waves while the office is in another tab. Focus pauses them.</p>
         </Section>
+
+        <BlockedSection />
+        <AdminSection close={close} />
       </div>
     </div>
   );
@@ -123,5 +126,76 @@ function DevicePicker({ kind, label }: { kind: "audioinput" | "videoinput"; labe
         ))}
       </select>
     </label>
+  );
+}
+
+function BlockedSection() {
+  const blocked = useOffice((s) => s.blocked);
+  return (
+    <Section title="Blocked people">
+      {blocked.length === 0 ? (
+        <p className="text-[12.5px] text-faint">Nobody. Block someone from the ⋯ menu next to their name: you won&apos;t see their messages or hear them. Only this browser knows.</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {blocked.map((b, i) => (
+            <li key={b.name + i} className="flex items-center justify-between rounded-xl bg-raised px-3 py-2 text-[13.5px]">
+              <span className="truncate">
+                {b.name}
+                {b.login && <span className="ml-1.5 text-[12px] text-faint">@{b.login}</span>}
+              </span>
+              <button onClick={() => unblockPerson(i)} className="rounded-lg px-2 py-1 text-[12px] font-semibold text-dim hover:bg-hover hover:text-fg">Unblock</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+// only admins see this: announcements, the map editor, and unlocking rooms
+function AdminSection({ close }: { close: () => void }) {
+  const admin = useOffice((s) => s.admin);
+  const game = useOffice((s) => s.game);
+  const locks = useOffice((s) => s.locks);
+  const rooms = useOffice((s) => s.rooms);
+  const [text, setText] = useState("");
+  if (!admin) return null;
+  const locked = rooms.filter((r) => locks[r.id]);
+  return (
+    <Section title="Admin">
+      <form
+        className="space-y-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim() && game?.mod("announce", { text: text.trim() })) setText(""); // the banner shows for you too
+        }}
+      >
+        <textarea
+          value={text}
+          maxLength={200}
+          rows={2}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Announce something to everyone in the office…"
+          className="w-full resize-none rounded-xl border border-line bg-base px-3 py-2 text-[13.5px] outline-none placeholder:text-faint focus:border-accent/60"
+        />
+        <button disabled={!text.trim()} className="flex h-9 items-center gap-2 rounded-xl bg-accent px-3.5 text-[13px] font-semibold text-white hover:bg-accent-strong disabled:opacity-40">
+          <Megaphone size={15} /> Announce
+        </button>
+      </form>
+      <button onClick={() => { close(); openEditor(true); }} className="flex w-full items-center gap-2.5 rounded-xl bg-raised px-3 py-2.5 text-left text-[13.5px] font-medium hover:bg-hover">
+        <PencilRuler size={16} className="text-dim" /> Edit the map
+      </button>
+      {locked.map((r) => (
+        <div key={r.id} className="flex items-center justify-between rounded-xl bg-raised px-3 py-2 text-[13.5px]">
+          🔒 {r.name} is locked
+          <button onClick={() => game?.mod("unlock", { room: r.id })} className="flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-semibold text-dim hover:bg-hover hover:text-fg">
+            <Unlock size={13} /> Unlock
+          </button>
+        </div>
+      ))}
+      <p className="text-[12px] text-faint">
+        People&apos;s ⋯ menu has Mute and Remove; hover a chat message to remove it. Admins are the office host and GitHub logins in the ADMINS setting.
+      </p>
+    </Section>
   );
 }

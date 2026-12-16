@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { useEffect, useRef } from "react";
-import { Megaphone, MicOff, MonitorUp, Pin, PinOff } from "lucide-react";
+import { Hand, Megaphone, MicOff, MonitorUp, Pin, PinOff } from "lucide-react";
 import { screenKey, useOffice } from "@/lib/store";
 
 // One video tile per camera and per screen share you can see right now. The
@@ -18,7 +18,11 @@ export interface TileInfo {
   mic: boolean;
   speaking: boolean;
   stage: boolean;
+  personId: string; // whose tile ("me" for mine): for raised hands and reactions
+  hand: number; // place in the raised-hands queue, 0 if down
 }
+
+const EMOJI: Record<string, string> = { wave: "👋", heart: "❤️", coffee: "☕", party: "🎉", clap: "👏", thumbs: "👍", laugh: "😂", wow: "😮" };
 
 export function useTiles(): TileInfo[] {
   const nearby = useOffice((s) => s.nearby);
@@ -32,6 +36,7 @@ export function useTiles(): TileInfo[] {
   const screens = useOffice((s) => s.screens);
   const speaking = useOffice((s) => s.speaking);
   const voice = useOffice((s) => s.voice);
+  const myHand = useOffice((s) => s.mine.hand);
   if (!me) return [];
 
   const lit = new Set(voice.spotlight);
@@ -39,16 +44,19 @@ export function useTiles(): TileInfo[] {
     .map((id) => people.find((p) => p.id === id))
     .filter((p) => !!p)
     .sort((a, b) => Number(lit.has(b.id)) - Number(lit.has(a.id))); // whoever is on stage comes first
+  // raised hands in the order they went up
+  const queue = [{ id: "me", hand: myHand }, ...near.map((p) => ({ id: p.id, hand: p.hand ?? 0 }))].filter((x) => x.hand).sort((a, b) => a.hand - b.hand).map((x) => x.id);
+  const handOf = (id: string) => queue.indexOf(id) + 1;
 
   const out: TileInfo[] = [];
   // screen shares first: they are what everyone came to look at
-  if (localScreen) out.push({ key: screenKey("me"), name: "Your screen", avatar: me.avatar, stream: localScreen, kind: "screen", mine: true, mic: true, speaking: false, stage: false });
+  if (localScreen) out.push({ key: screenKey("me"), name: "Your screen", avatar: me.avatar, stream: localScreen, kind: "screen", mine: true, mic: true, speaking: false, stage: false, personId: "me", hand: 0 });
   for (const p of near) {
-    if (p.screen && screens[p.id]) out.push({ key: screenKey(p.id), name: `${p.name}'s screen`, avatar: p.avatar, stream: screens[p.id], kind: "screen", mine: false, mic: true, speaking: false, stage: false });
+    if (p.screen && screens[p.id]) out.push({ key: screenKey(p.id), name: `${p.name}'s screen`, avatar: p.avatar, stream: screens[p.id], kind: "screen", mine: false, mic: true, speaking: false, stage: false, personId: p.id, hand: 0 });
   }
-  out.push({ key: "me", name: "You", avatar: me.avatar, stream: cam ? local : null, kind: "cam", mine: true, mic, speaking: !!speaking.me, stage: voice.onStage });
+  out.push({ key: "me", name: "You", avatar: me.avatar, stream: cam ? local : null, kind: "cam", mine: true, mic, speaking: !!speaking.me, stage: voice.onStage, personId: "me", hand: handOf("me") });
   for (const p of near) {
-    out.push({ key: p.id, name: p.name, avatar: p.avatar, stream: p.cam ? streams[p.id] ?? null : null, kind: "cam", mine: false, mic: !!p.mic, speaking: !!speaking[p.id], stage: lit.has(p.id) });
+    out.push({ key: p.id, name: p.name, avatar: p.avatar, stream: p.cam ? streams[p.id] ?? null : null, kind: "cam", mine: false, mic: !!p.mic, speaking: !!speaking[p.id], stage: lit.has(p.id), personId: p.id, hand: handOf(p.id) });
   }
   return out;
 }
@@ -59,6 +67,7 @@ export function Tile({ t, className, onPin, pinned, big }: { t: TileInfo; classN
     if (v.current && v.current.srcObject !== t.stream) v.current.srcObject = t.stream;
   }, [t.stream]);
   const screen = t.kind === "screen";
+  const emote = useOffice((s) => (screen ? undefined : s.tileEmotes[t.personId === "me" ? s.me?.id ?? "" : t.personId]));
   return (
     <div
       onDoubleClick={onPin}
@@ -77,6 +86,16 @@ export function Tile({ t, className, onPin, pinned, big }: { t: TileInfo; classN
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={t.avatar} alt="" className={clsx("pixel rounded-xl bg-white/10 object-cover object-top", big ? "size-24" : "size-12")} />
         </div>
+      )}
+      {emote && (
+        <span key={emote.id} className="pointer-events-none absolute inset-0 z-20 grid animate-pop place-items-center" aria-hidden>
+          <span className={clsx("drop-shadow-lg", big ? "text-[64px]" : "text-[34px]")}>{EMOJI[emote.e] ?? "✨"}</span>
+        </span>
+      )}
+      {!!t.hand && (
+        <span className="absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md bg-amber px-1.5 py-0.5 text-[10.5px] font-bold text-black group-hover/tile:right-10" title="Hand raised">
+          <Hand size={11} /> {t.hand}
+        </span>
       )}
       {t.stage && (
         <span className="absolute top-1.5 left-1.5 z-10 flex items-center gap-1 rounded-md bg-amber px-1.5 py-0.5 text-[10.5px] font-bold text-black">

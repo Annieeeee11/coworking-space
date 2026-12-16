@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronUp, LogOut, Mic, MicOff, MonitorUp, Smile, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
+import { Check, ChevronUp, Hand, LogOut, Mic, MicOff, MonitorUp, Smile, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { STATUS, useOffice } from "@/lib/store";
 import { devices, listDevices, pickDevice, setCam, setMic, setScreen } from "@/lib/rtc";
 import { Avatar } from "./ui";
@@ -13,6 +13,10 @@ const EMOTES = [
   { id: "heart", e: "❤️", key: "2" },
   { id: "coffee", e: "☕", key: "3" },
   { id: "party", e: "🎉", key: "4" },
+  { id: "clap", e: "👏", key: "5" },
+  { id: "thumbs", e: "👍", key: "6" },
+  { id: "laugh", e: "😂", key: "7" },
+  { id: "wow", e: "😮", key: "8" },
 ];
 
 // The floating bar at the bottom: you, mic, camera, reactions, sound, leave.
@@ -25,6 +29,8 @@ export function MediaDock() {
   const screen = useOffice((s) => s.screen);
   const [menu, setMenu] = useState<null | "status" | "mic" | "cam" | "emoji">(null);
   const toggle = (m: typeof menu) => setMenu((x) => (x === m ? null : m));
+  const hand = useOffice((s) => !!s.mine.hand);
+  const silenced = useOffice((s) => s.mine.muted); // by an admin
 
   return (
     <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2">
@@ -47,8 +53,8 @@ export function MediaDock() {
         <div className="mx-1 h-7 w-px bg-line" />
         <Split
           on={mic}
-          disabled={!me}
-          label={mic ? "Mute mic" : "Turn on mic"}
+          disabled={!me || silenced}
+          label={silenced ? "An admin muted you" : mic ? "Mute mic" : "Turn on mic"}
           onToggle={() => setMic(!mic)}
           onMenu={() => toggle("mic")}
           icon={mic ? <Mic size={19} /> : <MicOff size={19} />}
@@ -79,14 +85,24 @@ export function MediaDock() {
 
         <button
           disabled={!me}
+          onClick={() => game?.raiseHand(!hand)}
+          title={hand ? "Lower your hand (H)" : "Raise your hand (H)"}
+          aria-label={hand ? "Lower your hand" : "Raise your hand"}
+          aria-pressed={hand}
+          className={clsx("grid size-10 place-items-center rounded-xl transition disabled:opacity-40", hand ? "bg-amber text-[#2a2233] hover:brightness-105" : "text-dim hover:bg-hover hover:text-fg")}
+        >
+          <Hand size={19} />
+        </button>
+        <button
+          disabled={!me}
           onClick={() => toggle("emoji")}
-          title="React (1–4)"
+          title="React (1–8)"
           className={clsx("grid size-10 place-items-center rounded-xl text-dim transition hover:bg-hover hover:text-fg disabled:opacity-40", menu === "emoji" && "bg-hover text-fg")}
         >
           <Smile size={19} />
         </button>
         {menu === "emoji" && (
-          <Popover onClose={() => setMenu(null)} className="flex gap-1 p-1.5">
+          <Popover onClose={() => setMenu(null)} className="grid grid-cols-4 gap-1 p-1.5">
             {EMOTES.map((x) => (
               <button key={x.id} onClick={() => { game?.emote(x.id); setMenu(null); }} title={`${x.id} (${x.key})`} className="grid size-10 place-items-center rounded-xl text-[20px] transition hover:-translate-y-0.5 hover:bg-hover">
                 {x.e}

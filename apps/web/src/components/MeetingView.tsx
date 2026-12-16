@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { useEffect, useRef, useState } from "react";
-import { Maximize, Mic, MicOff, Minimize, MonitorUp, Video, VideoOff, X } from "lucide-react";
+import { Hand, Maximize, Mic, MicOff, Minimize, MonitorUp, Video, VideoOff, X } from "lucide-react";
 import { closeMeeting, togglePin, useOffice } from "@/lib/store";
 import { setCam, setMic, setScreen } from "@/lib/rtc";
 import { Tile, useTiles, type TileInfo } from "./tiles";
@@ -43,6 +43,9 @@ function Meeting() {
   const main = tiles.find((t) => t.key === pinned) ?? tiles.find((t) => t.kind === "screen") ?? null;
   const rest = main ? tiles.filter((t) => t !== main) : tiles;
   const people = tiles.filter((t) => t.kind === "cam").length;
+  const game = useOffice((s) => s.game);
+  const hand = useOffice((s) => !!s.mine.hand);
+  const silenced = useOffice((s) => s.mine.muted);
 
   const toggleFull = () => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -59,7 +62,15 @@ function Meeting() {
           </div>
         </div>
         {/* the dock isn't part of fullscreen, so the basics are here too */}
-        <IconButton label={mic ? "Mute mic" : "Turn on mic"} onClick={() => setMic(!mic)} on={mic} off={!mic}>
+        {[["clap", "👏"], ["thumbs", "👍"], ["laugh", "😂"], ["heart", "❤️"]].map(([id, e]) => (
+          <button key={id} onClick={() => game?.emote(id)} title={`React ${e}`} className="grid size-9 place-items-center rounded-xl text-[17px] transition hover:-translate-y-0.5 hover:bg-hover max-[640px]:hidden">
+            {e}
+          </button>
+        ))}
+        <IconButton label={hand ? "Lower your hand (H)" : "Raise your hand (H)"} onClick={() => game?.raiseHand(!hand)} on={hand}>
+          <Hand size={17} />
+        </IconButton>
+        <IconButton label={silenced ? "An admin muted you" : mic ? "Mute mic" : "Turn on mic"} onClick={() => !silenced && setMic(!mic)} on={mic} off={!mic}>
           {mic ? <Mic size={17} /> : <MicOff size={17} />}
         </IconButton>
         <IconButton label={cam ? "Turn off camera" : "Turn on camera"} onClick={() => setCam(!cam)} on={cam} off={!cam}>

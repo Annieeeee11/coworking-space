@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { loadAccount, uiBridge, useOffice } from "@/lib/store";
+import { loadAccount, loadBlocked, uiBridge, useOffice } from "@/lib/store";
 
 // Production is same-origin (the Go server serves this page). In `next dev` the
 // page is on :3000, so talk to the Go server on :8040 unless told otherwise.
@@ -19,6 +19,7 @@ export function Stage() {
       if (cancelled || !canvas.current) return;
       game = createGame(canvas.current, { backend: BACKEND, ui: uiBridge });
       useOffice.setState({ game, muted: game.isMuted(), looks: game.looks() });
+      loadBlocked();
       loadAccount(BACKEND); // then join as the saved character, or ask
     });
     return () => {

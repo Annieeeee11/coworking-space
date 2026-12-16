@@ -4,11 +4,12 @@ import clsx from "clsx";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
 const noop = () => () => {};
-import { BellRing, Check, Copy, DoorOpen, Footprints, Hand, Lock, MapPin, MessageCircle, Search } from "lucide-react";
+import { Check, Copy, DoorOpen, Hand, Lock, MapPin, MessageCircle, MicOff, MoreHorizontal, Search, ShieldCheck } from "lucide-react";
 import { knockOn, openDM, STATUS, toast, useOffice } from "@/lib/store";
 import type { Person } from "@/lib/types";
 import { Avatar, Button, IconButton, SectionTitle, StatusDot } from "./ui";
 import { StatusMenu } from "./StatusMenu";
+import { PersonMenu } from "./PersonMenu";
 
 export function PeoplePane() {
   const [q, setQ] = useState("");
@@ -18,11 +19,13 @@ export function PeoplePane() {
   const rooms = useOffice((s) => s.rooms);
   const game = useOffice((s) => s.game);
 
+  const mine = useOffice((s) => s.mine);
+  const admin = useOffice((s) => s.admin);
   const everyone = useMemo(() => {
     const list: (Person & { self?: boolean })[] = [...people];
-    if (me) list.unshift({ id: me.id ?? "me", name: me.name, avatar: me.avatar, status: me.status, room: me.room, self: true });
+    if (me) list.unshift({ id: me.id ?? "me", name: me.name, avatar: me.avatar, status: me.status, room: me.room, self: true, hand: mine.hand, muted: mine.muted, admin });
     return list;
-  }, [people, me]);
+  }, [people, me, mine, admin]);
   const shown = everyone.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()));
   const roomName = (id: string) => rooms.find((r) => r.id === id)?.name;
 
@@ -93,7 +96,13 @@ export function PeoplePane() {
 function PersonRow({ p, roomLabel }: { p: Person & { self?: boolean }; roomLabel?: string }) {
   const game = useOffice((s) => s.game);
   const flash = useOffice((s) => s.flashId === p.id);
-  const followingThem = useOffice((s) => s.following?.id === p.id);
+  const [more, setMore] = useState(false);
+  // raised hands, in the order they went up, among people in the same room
+  const handOrder = useOffice((s) => {
+    if (!p.hand) return 0;
+    const raised = [...s.people, ...(s.me ? [{ id: s.me.id, room: s.me.room, hand: s.mine.hand }] : [])].filter((x) => x.hand && (x.room ?? "") === (p.room ?? ""));
+    return raised.sort((a, b) => (a.hand ?? 0) - (b.hand ?? 0)).findIndex((x) => x.id === p.id) + 1;
+  });
   const [menu, setMenu] = useState(false);
 
   return (
@@ -103,6 +112,13 @@ function PersonRow({ p, roomLabel }: { p: Person & { self?: boolean }; roomLabel
         <div className="flex items-center gap-1.5 truncate text-[13.5px] font-semibold">
           {p.name}
           {p.self && <span className="text-[11px] font-medium text-faint">you</span>}
+          {p.admin && <ShieldCheck size={13} className="shrink-0 text-accent" aria-label="Admin" />}
+          {p.muted && <MicOff size={13} className="shrink-0 text-danger" aria-label="Muted by an admin" />}
+          {!!p.hand && (
+            <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-amber/20 px-1.5 text-[11px] font-semibold text-fg" title="Hand raised">
+              <Hand size={11} /> {handOrder || ""}
+            </span>
+          )}
         </div>
         <div className="truncate text-[11.5px] text-dim">
           {STATUS[p.status].label}
@@ -127,12 +143,10 @@ function PersonRow({ p, roomLabel }: { p: Person & { self?: boolean }; roomLabel
           <IconButton label={`Walk to ${p.name}`} className="size-8" onClick={() => game?.locate(p.id, true)}>
             <MapPin size={15} />
           </IconButton>
-          <IconButton label={followingThem ? `Stop following ${p.name}` : `Follow ${p.name}`} className={clsx("size-8", followingThem && "bg-accent/15 text-accent")} onClick={() => game?.follow(followingThem ? null : p.id)}>
-            <Footprints size={15} />
+          <IconButton label={`More for ${p.name}`} className="size-8" onClick={() => setMore((m) => !m)}>
+            <MoreHorizontal size={15} />
           </IconButton>
-          <IconButton label={`Ask ${p.name} to come over`} className="size-8" onClick={() => game?.summon(p.id) && toast({ title: `Asked ${p.name} to come over` }, 2500, false)}>
-            <BellRing size={15} />
-          </IconButton>
+          {more && <PersonMenu p={p} onClose={() => setMore(false)} className="top-11 right-1" />}
         </div>
       )}
     </li>

@@ -22,3 +22,5 @@ services:
         sync: false           # paste it in the dashboard only, never in git or a chat
       - key: SESSION_SECRET
         generateValue: true   # signs sign-in cookies, so people stay signed in across restarts
+      - key: ADMINS
+        sync: false           # optional: GitHub logins (comma-separated) who can moderate and edit the map; needs sign-in

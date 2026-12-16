@@ -159,6 +159,12 @@ func main() {
 	office = NewOffice(Owner{ID: OwnerID(key), Name: clipRunes(*name, 16)}, *prompts, hub, local, sender)
 	office.Public, office.JoinToken = *public, *joinToken
 	hub.roster, hub.owners, hub.resolve = office.Views, office.Owners, office.Resolve
+	hub.HostID = office.Host.ID
+	for _, l := range strings.Split(os.Getenv("ADMINS"), ",") { // GitHub logins
+		if l = strings.ToLower(strings.TrimSpace(l)); l != "" {
+			hub.Admins[l] = true
+		}
+	}
 
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" || *chatDB != "" {
 		cs, err := OpenChatStore(dbURL, *chatDB)

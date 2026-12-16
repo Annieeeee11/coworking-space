@@ -96,6 +96,26 @@ interface State {
   auth: { loaded: boolean; enabled: boolean; account: Account | null };
   locks: Locks;
   following: { id: string; name: string } | null;
+  admin: boolean; // I'm an admin of this office
+  mine: { hand: number; muted: boolean }; // what the server says about me
+  timer: { end: number; by: string } | null; // my room's countdown
+  announcement: { name: string; text: string; id: number } | null;
+  kicked: { by: string; minutes: number } | null;
+  blocked: Blocked[];
+  editor: { open: boolean; kind: string | null; selected: MapSelection | null; count: number };
+  tileEmotes: Record<string, { e: string; id: number }>; // reactions floating over video tiles
+}
+
+/** Someone I blocked: matched by GitHub login when they have one, else by name. */
+export interface Blocked {
+  name: string;
+  login?: string;
+}
+export interface MapSelection {
+  id: string;
+  kind: string;
+  label: string;
+  text: string;
 }
 
 /** A signed-in GitHub account and the profile saved with it. */
@@ -159,6 +179,14 @@ export const useOffice = create<State>(() => ({
   auth: { loaded: false, enabled: false, account: null },
   locks: {},
   following: null,
+  admin: false,
+  mine: { hand: 0, muted: false },
+  timer: null,
+  announcement: null,
+  kicked: null,
+  blocked: [],
+  editor: { open: false, kind: null, selected: null, count: 0 },
+  tileEmotes: {},
 }));
 
 export function setTheme(theme: Theme) {
@@ -297,6 +325,61 @@ export function dismissToast(id: number) {
 
 let lastLockedOut = { room: "", t: 0 };
 
+// ---------- blocking ----------
+const lc = (s?: string) => (s ?? "").toLowerCase();
+function blockedPerson(p: { name: string; login?: string }, list = get().blocked) {
+  return list.some((b) => (b.login && p.login ? lc(b.login) === lc(p.login) : lc(b.name) === lc(p.name)));
+}
+/** Drops messages from people I blocked (saved history has names, not logins). */
+function unblocked(msgs: ChatMessage[]) {
+  const s = get();
+  if (!s.blocked.length) return msgs;
+  return msgs.filter((m) => {
+    const p = s.people.find((x) => x.id === m.from);
+    return !blockedPerson(p ?? { name: m.name });
+  });
+}
+export function isBlocked(p: { name: string; login?: string }) {
+  return blockedPerson(p);
+}
+function saveBlocked(blocked: Blocked[]) {
+  localStorage.setItem("cw.blocked", JSON.stringify(blocked));
+  set((s) => ({ blocked, tabs: s.tabs.map((t) => ({ ...t, log: t.log.filter((m) => { const p = s.people.find((x) => x.id === m.from); return !blockedPerson(p ?? { name: m.name }, blocked); }) })) }));
+  get().game?.setBlocked(blocked);
+}
+export function blockPerson(p: { name: string; login?: string }) {
+  if (blockedPerson(p)) return;
+  saveBlocked([...get().blocked, { name: p.name, login: p.login || undefined }]);
+  toast({ title: `You blocked ${p.name}`, body: "You won't see their messages or hear them. Undo in Settings." }, 5000, false);
+}
+export function unblockPerson(i: number) {
+  saveBlocked(get().blocked.filter((_, j) => j !== i));
+}
+/** Reads the saved block list and hands it to the engine. */
+export function loadBlocked() {
+  let list: Blocked[] = [];
+  try {
+    const raw = JSON.parse(localStorage.getItem("cw.blocked") || "[]");
+    if (Array.isArray(raw)) list = raw.filter((b) => b && typeof b.name === "string").map((b) => ({ name: String(b.name), login: typeof b.login === "string" ? b.login : undefined }));
+  } catch {
+    // a broken value: start with nobody blocked
+  }
+  set({ blocked: list });
+  get().game?.setBlocked(list);
+}
+
+// ---------- map editor ----------
+export function openEditor(open: boolean) {
+  const s = get();
+  if (open && !s.admin) return;
+  s.game?.setEditor(open);
+  set({ editor: { ...s.editor, open, kind: null, selected: null } });
+}
+export function pickKind(kind: string | null) {
+  get().game?.editorKind(kind);
+  set((s) => ({ editor: { ...s.editor, kind, selected: kind ? null : s.editor.selected } }));
+}
+
 /** Knock on a locked room; the people inside get a "Let in" button. */
 export function knockOn(room: string) {
   lastLockedOut = { room, t: Date.now() }; // you know it's locked: no "is locked" pop-up too
@@ -336,7 +419,7 @@ export const uiBridge = {
     joinWanted = true;
     decideJoin();
   },
-  chatHistory: (msgs: ChatMessage[]) => updateTab("office", (t) => ({ ...t, log: msgs.slice(-OFFICE_MAX), unread: 0 })),
+  chatHistory: (msgs: ChatMessage[]) => updateTab("office", (t) => ({ ...t, log: unblocked(msgs).slice(-OFFICE_MAX), unread: 0 })),
   chat: (m: ChatMessage) => {
     const s = get();
     const mine = m.from === s.me?.id;
@@ -377,7 +460,7 @@ export const uiBridge = {
       set((st) => ({ tabs: st.tabs.filter((t) => t.key !== "room"), activeTab: st.activeTab === "room" ? "office" : st.activeTab }));
       return;
     }
-    const tab: ChatTab = { key: "room", label: roomName(room), log: msgs, unread: 0 };
+    const tab: ChatTab = { key: "room", label: roomName(room), log: unblocked(msgs), unread: 0 };
     const has = s.tabs.some((t) => t.key === "room");
     set((st) => ({
       tabs: has ? st.tabs.map((t) => (t.key === "room" ? tab : t)) : [st.tabs[0], tab, ...st.tabs.slice(1)],
@@ -391,6 +474,40 @@ export const uiBridge = {
     if (get().me?.status !== "focus") desktopNotify(`${msg.name} waved at you 👋`, "Open the office to wave back.");
   },
   setLocks: (locks: Locks) => set({ locks }),
+  // ---- admins and moderation
+  setAdmin: (admin: boolean) => set((s) => ({ admin, editor: admin ? s.editor : { ...s.editor, open: false } })),
+  setMine: (m: { hand: number; muted: boolean }) => set({ mine: { hand: m.hand, muted: m.muted } }),
+  kicked: (by: string, minutes: number) => {
+    rtcHooks.micOff?.();
+    set({ kicked: { by, minutes } });
+  },
+  muted: (on: boolean, by: string) => {
+    if (on) rtcHooks.micOff?.();
+    toast({ title: on ? `${by || "An admin"} muted you` : `${by || "An admin"} unmuted you`, body: on ? "You can listen, but not talk or chat for now." : undefined }, 6000);
+  },
+  chatDeleted: (channel: string, id: string) => {
+    const key = channel === "office" ? "office" : "room";
+    updateTab(key, (t) => ({ ...t, log: t.log.filter((m) => m.id !== id) }));
+  },
+  announce: (name: string, text: string) => {
+    const id = Date.now();
+    set({ announcement: { name, text, id } });
+    setTimeout(() => get().announcement?.id === id && set({ announcement: null }), 20000);
+    if (get().me?.status !== "focus") desktopNotify(`📣 ${name}`, text);
+  },
+  modNote: (text: string) => toast({ title: text }, 4000),
+  // ---- meetings
+  setTimer: (timer: { end: number; by: string } | null) => set({ timer }),
+  emote: (id: string, e: string) => {
+    const tag = Date.now() + Math.random();
+    set((s) => ({ tileEmotes: { ...s.tileEmotes, [id]: { e, id: tag } } }));
+    setTimeout(() => set((s) => (s.tileEmotes[id]?.id === tag ? { tileEmotes: Object.fromEntries(Object.entries(s.tileEmotes).filter(([k]) => k !== id)) } : s)), 2600);
+  },
+  // ---- map editor
+  setMapCount: (count: number) => set((s) => ({ editor: { ...s.editor, count } })),
+  editorSelected: (selected: MapSelection | null) => set((s) => ({ editor: { ...s.editor, selected } })),
+  editorKind: (kind: string | null) => set((s) => ({ editor: { ...s.editor, kind } })),
+  editorExit: () => openEditor(false),
   knock: (from: string, name: string) => {
     const p = get().people.find((x) => x.id === from);
     toast({ title: `${name} is knocking 🚪`, body: "They'd like to join this room.", avatar: p?.avatar, action: { label: "Let in", run: () => get().game?.admit(from) } }, 10000);
@@ -436,6 +553,7 @@ export const rtcHooks: {
   nearby?: (ids: string[]) => void;
   signal?: (from: string, data: unknown) => void;
   gains?: (gains: Record<string, number>) => void;
+  micOff?: () => void;
 } = {};
 
 // ---------- meeting view ----------
