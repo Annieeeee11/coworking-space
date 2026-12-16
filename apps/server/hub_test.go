@@ -143,7 +143,12 @@ func TestHubRoomsChatWaveStatus(t *testing.T) {
 	a.send(map[string]any{"type": "chat", "channel": "room", "text": "standup in here"})
 	a.send(map[string]any{"type": "chat", "channel": "dm", "to": c.self, "text": "psst cy"})
 	a.send(map[string]any{"type": "chat", "text": "hi office"})
-	if got := strings.Join(b.chats(300*time.Millisecond), "|"); got != "room:huddle-a:standup in here|office:hi office" {
+	a.send(map[string]any{"type": "chat", "channel": "room:huddle-b", "text": "still my room"}) // the room you stand in wins
+	a.send(map[string]any{"type": "chat", "channel": "lobby", "text": "lost"})                  // unknown: refused, not office
+	if e := a.until("chatError"); e["error"] != "unknown chat channel" {
+		t.Fatalf("unknown channel: %v", e)
+	}
+	if got := strings.Join(b.chats(300*time.Millisecond), "|"); got != "room:huddle-a:standup in here|office:hi office|room:huddle-a:still my room" {
 		t.Errorf("ben got %q", got)
 	}
 	if got := strings.Join(c.chats(300*time.Millisecond), "|"); got != "dm:psst cy|office:hi office" {

@@ -165,7 +165,7 @@ export function sendChat(text: string): string | null {
   if (!tab) return "Pick a chat";
   let ok: boolean | undefined;
   if (tab.key === "office") ok = s.game?.sendChat("office", null, text);
-  else if (tab.key === "room") ok = s.game?.sendChat("room:" + s.me.room, null, text);
+  else if (tab.key === "room") ok = s.game?.sendChat("room", null, text); // the server uses the room you stand in
   else ok = s.game?.sendChat("dm", tab.peer ?? null, text);
   return ok ? null : "Not sent";
 }

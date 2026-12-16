@@ -43,7 +43,7 @@ export function ChatPane() {
         ))}
       </div>
       <Log log={tab.log} kind={tab.key} label={tab.label} />
-      <Composer placeholder={tab.key === "office" ? "Message the office" : tab.key === "room" ? `Message ${tab.label}` : `Message ${tab.label}`} />
+      <Composer tabKey={tab.key} label={tab.label} />
     </div>
   );
 }
@@ -113,7 +113,18 @@ function Log({ log, kind, label }: { log: ChatMessage[]; kind: string; label: st
   );
 }
 
-function Composer({ placeholder }: { placeholder: string }) {
+function Composer({ tabKey, label }: { tabKey: string; label: string }) {
+  const myRoom = useOffice((s) => (s.me?.room ? s.rooms.find((r) => r.id === s.me?.room)?.name ?? "" : ""));
+  const placeholder = tabKey === "office" ? "Message the whole office" : `Message ${label}`;
+  // say exactly who will see this message
+  const audience =
+    tabKey === "office"
+      ? myRoom
+        ? `Everyone in the office sees this, not just ${myRoom}`
+        : "Everyone in the office sees this"
+      : tabKey === "room"
+        ? `Only people in ${label} see this`
+        : `Only ${label} sees this`;
   const [text, setText] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const me = useOffice((s) => s.me);
@@ -183,7 +194,12 @@ function Composer({ placeholder }: { placeholder: string }) {
           </button>
         </div>
       )}
-      {me && <div className="mt-1.5 px-1 text-[11px] text-faint">Enter to send · Shift+Enter for a new line</div>}
+      {me && (
+        <div className="mt-1.5 flex justify-between gap-2 px-1 text-[11px]">
+          <span className={clsx("truncate", tabKey === "office" && myRoom ? "text-amber" : "text-faint")}>{audience}</span>
+          <span className="shrink-0 text-faint">Enter to send</span>
+        </div>
+      )}
     </form>
   );
 }

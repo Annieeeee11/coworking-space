@@ -315,7 +315,11 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			h.mu.Lock()
 			from := c.person
 			h.mu.Unlock()
-			switch msg.Channel {
+			channel := msg.Channel
+			if strings.HasPrefix(channel, "room:") {
+				channel = "room" // always the room you're standing in
+			}
+			switch channel {
 			case "dm":
 				target, to, ok := h.findPerson(msg.To)
 				if !ok || to.ID == from.ID {
@@ -331,8 +335,11 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				}
 				m := h.addChat(from, "room:"+from.Room, text)
 				h.sendWhere(func(x *client) bool { return x.joined && x.person.Room == from.Room }, map[string]any{"type": "chat", "msg": m})
-			default:
+			case "office", "":
 				h.Broadcast(map[string]any{"type": "chat", "msg": h.addChat(from, "office", text)})
+			default:
+				// never guess: an unknown channel must not leak into the office chat
+				h.sendTo(c, map[string]any{"type": "chatError", "error": "unknown chat channel"})
 			}
 
 		case "status":
