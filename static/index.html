@@ -16,6 +16,7 @@
   <span class="pill" id="modeBadge">…</span>
   <span class="pill" id="counts">connecting…</span>
   <span class="pill" id="owners" hidden></span>
+  <button class="pill btn" id="chatBtn" type="button" aria-expanded="true">chat <span id="unread" hidden></span></button>
   <button class="pill btn" id="lookBtn" type="button">change look</button>
   <span class="pill" id="muteHint">M: sound on</span>
 </div>
@@ -31,7 +32,15 @@
   </div>
 </aside>
 
-<div id="keysHint">WASD / arrows or click the floor to walk · click an agent to message it (owner only) · 1–4 emotes · M mute</div>
+<section id="chat" aria-label="Office chat">
+  <header>office chat <span id="chatWho"></span></header>
+  <ol id="chatLog" aria-live="polite"></ol>
+  <form id="chatForm" autocomplete="off">
+    <input id="chatInput" type="text" maxlength="400" placeholder="join to chat…" disabled>
+  </form>
+</section>
+
+<div id="keysHint">WASD / arrows or click the floor to walk · click an agent to message it (owner only) · T chat · 1–4 emotes · M mute</div>
 
 <form id="promptBar" autocomplete="off">
   <input id="prompt" type="text" maxlength="2000" placeholder="click an agent first…" disabled>

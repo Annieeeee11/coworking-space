@@ -146,3 +146,22 @@ func TestResolve(t *testing.T) {
 }
 
 func parseIP(s string) net.IP { return net.ParseIP(s) }
+
+func TestCleanChat(t *testing.T) {
+	if got := cleanChat("  hi\nthere\x07  "); got != "hi there" {
+		t.Errorf("got %q", got)
+	}
+	if cleanChat(" \n\t ") != "" {
+		t.Error("blank should be empty")
+	}
+	if n := len([]rune(cleanChat(strings.Repeat("x", 1000)))); n != chatMaxRunes {
+		t.Errorf("len %d", n)
+	}
+	h := NewHub()
+	for i := 0; i < chatKeep+20; i++ {
+		h.addChat(Person{ID: "p", Name: "vaanya"}, "m")
+	}
+	if n := len(h.ChatHistory()); n != chatKeep {
+		t.Errorf("history %d", n)
+	}
+}

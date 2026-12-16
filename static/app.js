@@ -764,12 +764,14 @@ function handle(msg) {
       $('modeBadge').className = 'pill ' + (mode === 'demo' ? 'demo' : 'live');
       reconcileBots(msg.bots || [], !firstHello);
       reconcilePeople(msg.people || []);
+      resetChat(msg.chat || []);
       firstHello = false;
       break;
     case 'roster': if (msg.owners) setOwners(msg.owners); reconcileBots(msg.bots || [], true); break;
     case 'you': myOwner = msg.owner || null; if (selectedId) select(selectedId); updateCounts(); break;
     case 'repo': setRepo(msg.repo); break;
-    case 'people': reconcilePeople(msg.people || []); break;
+    case 'people': reconcilePeople(msg.people || []); updateChatWho(); break;
+    case 'chat': if (msg.msg) addChatLine(msg.msg, true); break;
     case 'pos': {
       if (msg.id === selfId) break;
       const p = people.get(msg.id); if (!p) break;
@@ -950,11 +952,61 @@ addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'w', 'a', 's', 'd'].includes(k)) { keys.add(k); e.preventDefault(); }
   if (k === 'm') setMuted(!muted);
+  if (k === 't' && me) { setChatOpen(true); chatInput.focus({ preventScroll: true }); e.preventDefault(); return; }
   if (k === 'enter' && selectedId && me) { input.focus({ preventScroll: true }); e.preventDefault(); }
   if (EMOTES[k] && me && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'emote', emote: EMOTES[k] }));
 });
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
+
+// ---------- office chat ----------
+const chatLog = $('chatLog'), chatInput = $('chatInput'), chatBox = $('chat');
+let chatOpen = localStorage.getItem('cw.chat') !== 'closed', unread = 0;
+const NAME_COLORS = ['#9fe3a8', '#f2b544', '#8fb4ff', '#ff9eb0', '#c9a6ff', '#7fe0e0', '#ffb27a'];
+function setChatOpen(open) {
+  chatOpen = open; chatBox.hidden = !open; localStorage.setItem('cw.chat', open ? 'open' : 'closed');
+  $('chatBtn').setAttribute('aria-expanded', String(open));
+  if (open) { unread = 0; chatLog.scrollTop = chatLog.scrollHeight; }
+  $('unread').hidden = unread === 0; $('unread').textContent = unread;
+}
+function chatTime(ts) { const d = new Date(ts); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function addChatLine(m, live) {
+  chatLog.querySelector('.empty')?.remove();
+  const li = document.createElement('li');
+  const who = document.createElement('span'); who.className = 'who';
+  who.textContent = m.from === selfId ? 'you' : m.name;
+  who.style.color = m.from === selfId ? '#ffffff' : NAME_COLORS[hash(m.from) % NAME_COLORS.length];
+  const when = document.createElement('span'); when.className = 'when'; when.textContent = chatTime(m.ts);
+  li.append(who, document.createTextNode(m.text), when);
+  const atBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 30;
+  chatLog.append(li);
+  while (chatLog.children.length > 150) chatLog.firstChild.remove();
+  if (atBottom || m.from === selfId) chatLog.scrollTop = chatLog.scrollHeight;
+  if (!live) return;
+  // speech bubble over the speaker, like talking out loud in the office
+  const p = m.from === selfId ? me : people.get(m.from);
+  if (p) p.bubble = { text: clipText(m.text, 26), until: performance.now() + 5000 };
+  if (m.from !== selfId) {
+    sfx.pop();
+    if (!chatOpen) { unread++; $('unread').hidden = false; $('unread').textContent = unread > 9 ? '9+' : unread; }
+  }
+}
+function resetChat(list) {
+  chatLog.replaceChildren();
+  if (!list.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'no messages yet. say hi 👋'; chatLog.append(li); }
+  for (const m of list) addChatLine(m, false);
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+function updateChatWho() { const n = people.size + (me ? 1 : 0); $('chatWho').textContent = '· ' + n + (n === 1 ? ' person' : ' people'); }
+$('chatForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = chatInput.value.trim();
+  if (!text || !me || !ws || ws.readyState !== 1) return;
+  ws.send(JSON.stringify({ type: 'chat', text }));
+  chatInput.value = '';
+});
+$('chatBtn').addEventListener('click', () => { setChatOpen(!chatOpen); if (chatOpen && me) chatInput.focus({ preventScroll: true }); });
+setChatOpen(chatOpen);
 
 // ---------- join modal ----------
 let pickedLook = localStorage.getItem('cw.look') || 'hoodie';
@@ -983,7 +1035,8 @@ function joinAs(name, lookName) {
   const look = PLAYER_LOOKS[lookName] || PLAYER_LOOKS.simple;
   if (!me) { const h = homeSpot(); me = Object.assign(makeMover(h.x, h.y, PLAYER_SPEED), { id: selfId, visit: null, bubble: null, emote: null, pose: 'stand' }); }
   me.name = name; me.look = look; me.lookName = lookName;
-  sendJoin(); updateCounts();
+  sendJoin(); updateCounts(); updateChatWho();
+  chatInput.disabled = false; chatInput.placeholder = 'say something to everyone… (Enter)';
   if (selectedId) select(selectedId);
 }
 $('lookBtn').onclick = openJoin;

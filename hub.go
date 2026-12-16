@@ -24,6 +24,33 @@ type Person struct {
 	Dir  string  `json:"dir"`
 }
 
+// ChatMessage is one line in the office chat. History lives in memory only.
+type ChatMessage struct {
+	ID   string `json:"id"`
+	From string `json:"from"` // person id
+	Name string `json:"name"`
+	Look string `json:"look"`
+	Text string `json:"text"`
+	TS   int64  `json:"ts"`
+}
+
+const chatKeep = 100
+const chatMaxRunes = 400
+
+// cleanChat trims a chat line to one tidy message, or "" if there is nothing.
+func cleanChat(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return ' '
+		}
+		if r < 32 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+	return clipRunes(strings.TrimSpace(s), chatMaxRunes)
+}
+
 var emotes = map[string]bool{"wave": true, "heart": true, "coffee": true, "party": true}
 var dirs = map[string]bool{"up": true, "down": true, "left": true, "right": true}
 
@@ -53,6 +80,25 @@ type Hub struct {
 	owners  func() []Owner
 	resolve func(key string, ip net.IP) (Owner, bool)
 	repo    func() map[string]any
+	chat    []ChatMessage
+}
+
+// addChat stores a message (keeping the last chatKeep) and returns it.
+func (h *Hub) addChat(from Person, text string) ChatMessage {
+	m := ChatMessage{ID: newID(), From: from.ID, Name: from.Name, Look: from.Look, Text: text, TS: time.Now().UnixMilli()}
+	h.mu.Lock()
+	h.chat = append(h.chat, m)
+	if len(h.chat) > chatKeep {
+		h.chat = append([]ChatMessage(nil), h.chat[len(h.chat)-chatKeep:]...)
+	}
+	h.mu.Unlock()
+	return m
+}
+
+func (h *Hub) ChatHistory() []ChatMessage {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]ChatMessage{}, h.chat...)
 }
 
 func NewHub() *Hub {
@@ -119,7 +165,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 	ip := remoteIP(r)
 	hello, _ := json.Marshal(map[string]any{"type": "hello", "self": c.person.ID, "mode": h.Mode, "policy": h.Policy,
-		"bots": h.roster(), "owners": h.owners(), "people": h.People(), "repo": h.repo()})
+		"bots": h.roster(), "owners": h.owners(), "people": h.People(), "repo": h.repo(), "chat": h.ChatHistory()})
 	c.send <- hello
 
 	done := make(chan struct{})
@@ -148,6 +194,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 	conn.SetReadLimit(4096)
 	var lastMove, lastEmote time.Time
+	var chatTimes []time.Time // for a 5 messages / 5 seconds limit
 	for {
 		var msg struct {
 			Type  string  `json:"type"`
@@ -158,6 +205,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			Dir   string  `json:"dir"`
 			Emote string  `json:"emote"`
 			Key   string  `json:"key"`
+			Text  string  `json:"text"`
 		}
 		if err := conn.ReadJSON(&msg); err != nil {
 			break
@@ -177,6 +225,28 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			c.person.X, c.person.Y, c.person.Dir = x, y, dir
 			h.mu.Unlock()
 			h.Broadcast(map[string]any{"type": "pos", "id": c.person.ID, "x": x, "y": y, "dir": dir})
+			continue
+		case "chat":
+			text := cleanChat(msg.Text)
+			if !c.joined || text == "" {
+				continue
+			}
+			now := time.Now()
+			recent := chatTimes[:0]
+			for _, t := range chatTimes {
+				if now.Sub(t) < 5*time.Second {
+					recent = append(recent, t)
+				}
+			}
+			chatTimes = recent
+			if len(chatTimes) >= 5 {
+				continue // too fast; drop
+			}
+			chatTimes = append(chatTimes, now)
+			h.mu.Lock()
+			from := c.person
+			h.mu.Unlock()
+			h.Broadcast(map[string]any{"type": "chat", "msg": h.addChat(from, text)})
 			continue
 		case "emote":
 			if !c.joined || !emotes[msg.Emote] || time.Since(lastEmote) < 500*time.Millisecond {

@@ -72,3 +72,25 @@ html, body {
 .owner::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--c); margin-right: 4px; vertical-align: -1px; box-shadow: 0 0 0 1px #fff4; }
 .chip.gh { background: #24292f; color: #fff; }
 #cardLink { font-size: 11px; color: #9ecbff; margin-left: auto; }
+
+#chat {
+  position: fixed; left: 12px; bottom: 10px; z-index: 6; width: min(300px, calc(100vw - 24px));
+  display: flex; flex-direction: column; max-height: 42vh;
+  background: #2b2d42f2; border: 2px solid #4a4d6a; border-radius: 12px; box-shadow: 0 6px 24px #0007;
+}
+#chat[hidden] { display: none; }
+#chat header { font: bold 11px ui-monospace, Menlo, monospace; padding: 6px 10px; border-bottom: 1px solid #ffffff1a; opacity: .8; }
+#chatWho { font-weight: normal; opacity: .7; }
+#chatLog { list-style: none; margin: 0; padding: 6px 10px; overflow-y: auto; flex: 1; min-height: 60px; font: 12px "Trebuchet MS", sans-serif; }
+#chatLog li { margin: 3px 0; overflow-wrap: anywhere; line-height: 1.35; }
+#chatLog .who { font-weight: bold; margin-right: 4px; }
+#chatLog .when { font-size: 10px; opacity: .45; margin-left: 4px; }
+#chatLog .sys { opacity: .5; font-style: italic; }
+#chatLog .empty { opacity: .45; }
+#chatForm { margin: 0; padding: 6px; border-top: 1px solid #ffffff1a; }
+#chatInput { box-sizing: border-box; width: 100%; padding: 6px 10px; border-radius: 8px; border: 1px solid #555872; background: #1f2033; color: #fff; font: 12px "Trebuchet MS", sans-serif; outline: none; }
+#chatInput:focus { border-color: #9fe3a8; }
+#chatInput:disabled { opacity: .6; }
+#unread { background: #e0697a; color: #fff; border-radius: 999px; padding: 0 5px; font-size: 10px; margin-left: 2px; }
+#unread[hidden] { display: none; }
+@media (max-width: 1240px) { #chat { bottom: 62px; max-height: 30vh; width: 260px; } }

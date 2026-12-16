@@ -17,6 +17,9 @@ A tiny live pixel office for [agent-orchestrator](https://github.com/Orchestrato
 - **Repo corner:** the boardroom shows the latest people active on the GitHub repo
   (default `OrchestratorInc/agent-orchestrator`) as visitors at the table, each with
   their last action ("merged PR #9722"). Click one for the details and a link.
+- **Office chat** (bottom left, `T` to type): one shared room for everyone in the
+  office. Messages also pop up as speech bubbles over the speaker. The last 100 are kept
+  in memory for people who join later, and nothing is written to disk.
 - The badge at the top says **LIVE · your AO** or **DEMO · fake agents**.
 
 - **Working** (session active or new messages): walks to their desk and types. Tool calls
