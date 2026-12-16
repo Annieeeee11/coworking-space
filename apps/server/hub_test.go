@@ -227,3 +227,25 @@ func TestChatStoreSQLite(t *testing.T) {
 		t.Errorf("postgres placeholders = %q", got)
 	}
 }
+
+func TestCheckOrigin(t *testing.T) {
+	req := func(origin, host string) *http.Request {
+		r := httptest.NewRequest("GET", "http://"+host+"/ws", nil)
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		return r
+	}
+	allowOrigin("")
+	if !checkOrigin(req("http://office:8040", "office:8040")) || !checkOrigin(req("", "office:8040")) {
+		t.Error("same origin and non-browser should pass")
+	}
+	if checkOrigin(req("http://evil.example", "office:8040")) || checkOrigin(req("http://localhost:3000", "localhost:8040")) {
+		t.Error("other origins should fail without --dev-origin")
+	}
+	allowOrigin("http://localhost:3000/")
+	defer allowOrigin("")
+	if !checkOrigin(req("http://localhost:3000", "localhost:8040")) {
+		t.Error("dev origin should pass")
+	}
+}

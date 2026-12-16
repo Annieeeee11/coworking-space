@@ -1,6 +1,16 @@
+# secrets and local state: never commit
 webhook.json
 wakes.jsonl
-/coworking-space
+.env*.local
 chat.db
 chat.db-wal
 chat.db-shm
+
+# build output
+/coworking-space
+node_modules/
+apps/web/.next/
+apps/web/out/
+apps/web/next-env.d.ts
+apps/web/*.tsbuildinfo
+apps/server/web/dist/

@@ -1,15 +1,27 @@
 # Coworking space hub for a cloud host (Render, Fly, Railway…).
+# Builds the Next.js front end, embeds it in the Go server, ships one binary.
 # Runs without local AO (--no-local); agents arrive from reporters.
-FROM golang:1.26-alpine AS build
+
+FROM node:24-alpine AS web
+WORKDIR /repo
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/web/package.json apps/web/
+RUN pnpm install --frozen-lockfile --filter web
+COPY apps/web apps/web
+RUN pnpm --filter web build
+
+FROM golang:1.26-alpine AS server
 WORKDIR /src
-COPY go.mod go.sum ./
+COPY apps/server/go.mod apps/server/go.sum ./
 RUN go mod download
-COPY . .
+COPY apps/server .
+COPY --from=web /repo/apps/web/out ./web/dist
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /coworking-space .
 
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates && adduser -D -h /data app
-COPY --from=build /coworking-space /usr/local/bin/coworking-space
+COPY --from=server /coworking-space /usr/local/bin/coworking-space
 USER app
 WORKDIR /data
 ENV HOME=/data NO_LOCAL=1 PUBLIC=1

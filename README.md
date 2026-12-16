@@ -2,6 +2,15 @@
 
 A tiny live pixel office for [agent-orchestrator](https://github.com/OrchestratorInc/agent-orchestrator) (AO).
 
+A pnpm monorepo:
+
+- **`apps/web`**: the front end. Next.js (static export), React, TypeScript, Tailwind
+  CSS and Zustand. The pixel office itself is a canvas engine (`src/engine/game.js`)
+  that React mounts; every panel, card, dock and dialog around it is a React component.
+- **`apps/server`**: the Go backend. It reads AO, runs the websocket hub, keeps chat
+  history and delivers messages to agents. `pnpm build` embeds the built front end, so
+  production is still a single binary.
+
 - **Agents** are your live AO sessions, drawn as little helmet-bots colored by harness
   (Claude Code orange, Codex blue, OpenCode green, Gemini purple…) with a purple
   nametag. Orchestrators and AO bots wear a gold band. AO sessions have no person name,
@@ -17,8 +26,10 @@ A tiny live pixel office for [agent-orchestrator](https://github.com/Orchestrato
 - **Repo corner:** the boardroom shows the latest people active on the GitHub repo
   (default `OrchestratorInc/agent-orchestrator`) as visitors at the table, each with
   their last action ("merged PR #9722"). Click one for the details and a link.
-- **Side panel** (left, `☰` to show or hide): rooms with who's inside, people with
-  their status, and every agent with what it's doing. Search filters people and agents.
+- **Side panel** with three tabs. **People**: room cards with who's inside (click to
+  walk there), everyone's status, and an invite link. **Chat**: office, room and direct
+  messages. **Agents**: grouped into needs attention / working / idle, searchable, with
+  owner filters. The bottom dock has your status, emotes, chat, people, sound and help.
 - **Meeting rooms:** Huddle A, Huddle B, Repo corner, Lounge and Game room are walled
   rooms with doors. Walk in (or click a room in the panel) and you get that room's own
   chat. Only people inside see it, and anyone walking in later sees its recent history.
@@ -26,15 +37,15 @@ A tiny live pixel office for [agent-orchestrator](https://github.com/Orchestrato
 - **Chat tabs:** 🏢 Office (everyone), 🚪 the room you're in, and 💬 direct messages.
   `T` jumps to the chat. Office and room messages also pop up as speech bubbles over the
   speaker. Office keeps the last 100 messages and each room the last 50, saved in
-  `chat.db` (SQLite) or in Postgres when `DATABASE_URL` is set. Direct messages are never saved.
-  Direct messages are relayed and never stored.
+  `chat.db` (SQLite) or in Postgres when `DATABASE_URL` is set. Direct messages are
+  relayed and never saved.
 - **Status:** Active, Busy, Focus time or Away, shown as the dot on your nametag and in
   the panel. Focus time mutes chat and wave sounds. You go Away automatically after 5
   minutes in another tab, and back to Active when you return.
 - **Wave and find:** hover a person in the panel for 👋 wave (they get a "Walk over /
   Wave back" pop-up), 💬 message, or 📍 walk to them. Clicking a person on the map finds
   them in the panel.
-- The badge at the top says **LIVE · your AO** or **DEMO · fake agents**.
+- The panel header says **Live** or **Demo · sample agents**.
 
 - **Working** (session active or new messages): walks to their desk and types. Tool calls
   (commands, file edits, MCP tools) show a wrench and sparks.
@@ -44,28 +55,39 @@ A tiny live pixel office for [agent-orchestrator](https://github.com/Orchestrato
 - **Quiet for 15+ minutes**: asleep at their desk with a Zzz (never hidden away).
 - New sessions walk in the door, and terminated ones walk out.
 
-Click an agent for a slim card: avatar, name, title, what they're doing and the last
-role (`user`, `assistant` or `tool`). Day and night follow your clock; preview a time with
+Click an agent (on the map or in the Agents tab) for its card: avatar, owner, harness,
+the task, what it's doing right now and the last role (`user`, `assistant` or `tool`).
+If it's yours, type in the card's box and press Enter: you walk over and the message is
+delivered to its session. Day and night follow your clock; preview a time with
 `?hour=22`. `M` mutes. Sound starts on your first click, and every sound is synthesized
 in the browser.
 
 ## Run
 
-Needs Go 1.26+.
-
-**Demo** (12 fake agents in a temp database that keep working):
+Needs Go 1.26+, Node 20.9+ and pnpm.
 
 ```bash
-go run . --demo
+pnpm install
 ```
 
-Then open http://localhost:8040.
-
-**Live** (reads your AO data at `~/.ao/data/ao.db`, read-only):
+**Build and run** (one binary with the front end embedded):
 
 ```bash
-go run .
+pnpm build
 ```
+
+```bash
+./coworking-space
+```
+
+Then open http://localhost:8040. That's live mode: it reads your AO data at
+`~/.ao/data/ao.db`, read-only. Add `--demo` for 12 fake agents in a temp database
+that keep working.
+
+**Develop** (hot reload): `pnpm dev` runs the Go server on :8040 and the Next dev server
+on :3000, which talks to it (`--dev-origin` allows that one origin). Open
+http://localhost:3000. `pnpm dev:demo` does the same with fake agents. Stop any other
+copy on port 8040 first.
 
 | Flag | Default | What |
 |---|---|---|
@@ -82,6 +104,7 @@ go run .
 | `--join-token` / `JOIN_TOKEN` | | shared secret for reporters (16+ characters); needed in public mode |
 | `--no-local` / `NO_LOCAL=1` | off | run the office without AO on this machine (cloud hosting) |
 | `--chat-db` | `chat.db` | SQLite file for chat history; `DATABASE_URL` (Postgres) wins if set |
+| `--dev-origin` | (none) | one extra browser origin allowed to use the API and websocket, for the Next dev server (`DEV_ORIGIN`) |
 | `PORT` | | cloud hosts set this; the office listens on it |
 
 ## Shared office for several people
@@ -90,7 +113,7 @@ One person runs the office (the **hub**), as above. Everyone else runs a **repor
 their own machine, pointed at the hub:
 
 ```bash
-go run . --join http://<hub-host>:8040 --name alice
+./coworking-space --join http://<hub-host>:8040 --name alice
 ```
 
 The reporter reads that person's own AO exactly like the hub does and streams their
@@ -199,7 +222,7 @@ browser ──https──▶ office on Render ◀──wss── reporter on you
 **3. Your Mac (your agents)**
 
 ```bash
-go build -o coworking-space .
+pnpm install && pnpm build
 ```
 
 ```bash
@@ -239,8 +262,11 @@ trimmed. Direct messages are relayed between the two people and never saved anyw
 ## Tests
 
 ```bash
-go test ./...
+pnpm test
 ```
+
+That runs `go vet` and `go test` for the server, then ESLint and the TypeScript check
+for the web app.
 
 The tests cover tailing from the end, cursor reset after truncation, skipping unknown
 rows, burst coalescing, roster spawn and gone, snippet shapes, avatar determinism, daemon
@@ -251,7 +277,21 @@ right machine, leaving), owner keys, and GitHub event summaries with ETag pollin
 ## Layout
 
 ```
-main.go      flags, routes
+package.json, pnpm-workspace.yaml   monorepo scripts (dev, build, test)
+Dockerfile, render.yaml             cloud deploy (builds web, then server)
+scripts/copy-web.mjs                copies the Next export into apps/server/web/dist
+
+apps/web/src/
+  engine/game.js   the pixel office: 480×270 canvas, all art drawn in code, movement,
+                   A* pathing, sound, websocket; talks to React through callbacks
+  lib/store.ts     Zustand store: people, agents, chat tabs, toasts, panel state
+  lib/types.ts     shared types for the engine and the UI
+  components/      Office, Stage (canvas), Sidebar + People/Chat/Agents panes,
+                   AgentCard, Dock, StatusMenu, Toasts, JoinDialog, HelpDialog
+
+apps/server/
+main.go      flags, routes, serves the embedded front end
+cors.go      --dev-origin for the Next dev server
 store.go     read-only queries on ao.db
 watcher.go   poll + fsnotify, cursors, roster diff
 coalesce.go  250ms burst coalescing
@@ -261,9 +301,7 @@ office.go    merges teammates' agents, owner keys, prompt routing, /reporter
 reporter.go  --join mode: stream your agents to someone else's office
 github.go    repo corner: GitHub events → visitors
 chatstore.go chat history in SQLite or Postgres (Supabase)
-Dockerfile, render.yaml   cloud deploy
 prompt.go    /api/prompt → AO daemon, access rules, wakes.jsonl
 avatar.go    deterministic critter faces
 demo.go      fake AO database for --demo
-static/      index.html, style.css, app.js (480×270 canvas, all art drawn in code)
 ```

@@ -1,0 +1,276 @@
+"use client";
+
+import { create } from "zustand";
+import type { Agent, ChatMessage, Game, Look, Me, Owner, Person, Room, Status, Visitor } from "./types";
+
+export type Pane = "people" | "chat" | "agents";
+
+export interface ChatTab {
+  key: string; // "office" | "room" | "dm:<personId>"
+  label: string;
+  log: ChatMessage[];
+  unread: number;
+  peer?: string; // dm partner id
+}
+
+export interface Toast {
+  id: number;
+  title: string;
+  body?: string;
+  avatar?: string;
+  action?: { label: string; run: () => void };
+}
+
+export const STATUS: Record<Status, { label: string; color: string; hint: string }> = {
+  active: { label: "Available", color: "#3fdc6a", hint: "Open to chat" },
+  busy: { label: "Busy", color: "#ff5c5c", hint: "Heads down, ping if urgent" },
+  focus: { label: "Focus", color: "#a78bfa", hint: "Mutes sounds and pop-ups" },
+  away: { label: "Away", color: "#f2b544", hint: "Stepped out" },
+};
+
+const OFFICE_MAX = 200;
+
+interface State {
+  game: Game | null;
+  connected: boolean;
+  mode: string;
+  policy: string;
+  rooms: Room[];
+  muted: boolean;
+  me: Me | null;
+  people: Person[];
+  agents: Agent[];
+  visitors: Visitor[];
+  owners: Owner[];
+  myOwner: { id: string; name: string } | null;
+  selectedId: string | null;
+  looks: Look[];
+
+  sideOpen: boolean;
+  pane: Pane;
+  tabs: ChatTab[];
+  activeTab: string;
+  toasts: Toast[];
+  joinOpen: boolean;
+  helpOpen: boolean;
+  flashId: string | null;
+  prompt: { text: string; err: boolean } | null;
+  composerFocus: number; // bump to focus the chat composer
+  cardFocus: number; // bump to focus the agent card's message box
+}
+
+export const useOffice = create<State>(() => ({
+  game: null,
+  connected: false,
+  mode: "",
+  policy: "owner",
+  rooms: [],
+  muted: false,
+  me: null,
+  people: [],
+  agents: [],
+  visitors: [],
+  owners: [],
+  myOwner: null,
+  selectedId: null,
+  looks: [],
+  sideOpen: true,
+  pane: "people",
+  tabs: [{ key: "office", label: "Office", log: [], unread: 0 }],
+  activeTab: "office",
+  toasts: [],
+  joinOpen: false,
+  helpOpen: false,
+  flashId: null,
+  prompt: null,
+  composerFocus: 0,
+  cardFocus: 0,
+}));
+
+const set = useOffice.setState;
+const get = useOffice.getState;
+
+// ---------- panel ----------
+export function isNarrow() {
+  return typeof window !== "undefined" && window.innerWidth < 900;
+}
+export function showPane(pane: Pane) {
+  set({ sideOpen: true, pane });
+  if (pane === "chat") markRead(get().activeTab);
+}
+export function togglePane(pane: Pane) {
+  const s = get();
+  if (s.sideOpen && s.pane === pane) set({ sideOpen: false });
+  else showPane(pane);
+}
+export function closeSide() {
+  set({ sideOpen: false });
+}
+export function openChat(tab?: string) {
+  if (tab) switchTab(tab);
+  showPane("chat");
+  set((s) => ({ composerFocus: s.composerFocus + 1 }));
+}
+
+// ---------- chat ----------
+const chatVisible = (key: string) => {
+  const s = get();
+  return s.sideOpen && s.pane === "chat" && s.activeTab === key && (typeof document === "undefined" || !document.hidden);
+};
+
+function updateTab(key: string, f: (t: ChatTab) => ChatTab) {
+  set((s) => ({ tabs: s.tabs.map((t) => (t.key === key ? f(t) : t)) }));
+}
+
+export function markRead(key: string) {
+  updateTab(key, (t) => (t.unread ? { ...t, unread: 0 } : t));
+}
+
+export function switchTab(key: string) {
+  set({ activeTab: key });
+  markRead(key);
+}
+
+export function totalUnread() {
+  return get().tabs.reduce((n, t) => n + t.unread, 0);
+}
+
+function roomName(id: string) {
+  return get().rooms.find((r) => r.id === id)?.name ?? id;
+}
+
+export function ensureDM(peer: string, label: string) {
+  const key = "dm:" + peer;
+  if (!get().tabs.some((t) => t.key === key)) {
+    set((s) => ({ tabs: [...s.tabs, { key, label, log: [], unread: 0, peer }] }));
+  }
+  return key;
+}
+
+export function closeTab(key: string) {
+  if (!key.startsWith("dm:")) return;
+  set((s) => ({ tabs: s.tabs.filter((t) => t.key !== key), activeTab: s.activeTab === key ? "office" : s.activeTab }));
+}
+
+export function openDM(peer: string) {
+  const p = get().people.find((x) => x.id === peer);
+  openChat(ensureDM(peer, p?.name ?? "guest"));
+}
+
+export function sendChat(text: string): string | null {
+  const s = get();
+  if (!s.me) return "Join the office to chat";
+  if (!s.connected) return "Reconnecting… try again in a moment";
+  const tab = s.tabs.find((t) => t.key === s.activeTab);
+  if (!tab) return "Pick a chat";
+  let ok: boolean | undefined;
+  if (tab.key === "office") ok = s.game?.sendChat("office", null, text);
+  else if (tab.key === "room") ok = s.game?.sendChat("room:" + s.me.room, null, text);
+  else ok = s.game?.sendChat("dm", tab.peer ?? null, text);
+  return ok ? null : "Not sent";
+}
+
+function pushTo(key: string, msg: ChatMessage, max = OFFICE_MAX) {
+  const visible = chatVisible(key);
+  updateTab(key, (t) => ({
+    ...t,
+    log: [...t.log, msg].slice(-max),
+    unread: visible || msg.from === get().me?.id ? t.unread : t.unread + 1,
+  }));
+  return visible;
+}
+
+export function systemLine(text: string) {
+  const key = get().activeTab;
+  updateTab(key, (t) => ({
+    ...t,
+    log: [...t.log, { id: "sys" + Date.now(), channel: "sys", from: "", name: "", text, ts: Date.now() }],
+  }));
+}
+
+// ---------- toasts ----------
+let toastId = 0;
+export function toast(t: Omit<Toast, "id">, ms = 5000) {
+  if (get().me?.status === "focus") return;
+  const id = ++toastId;
+  set((s) => ({ toasts: [...s.toasts.slice(-3), { ...t, id }] }));
+  setTimeout(() => dismissToast(id), ms);
+}
+export function dismissToast(id: number) {
+  set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+}
+
+// ---------- engine callbacks ----------
+export const uiBridge = {
+  setConnected: (connected: boolean) => set({ connected }),
+  setMode: (mode: string, policy: string) => set({ mode, policy }),
+  setRooms: (rooms: Room[]) => set({ rooms }),
+  setMuted: (muted: boolean) => set({ muted }),
+  setMe: (me: Me | null) => {
+    const prev = get().me;
+    set({ me });
+    // keep the room tab label current
+    if (me?.room && me.room !== prev?.room) updateTab("room", (t) => ({ ...t, label: roomName(me.room) }));
+  },
+  setPeople: (people: Person[]) => {
+    set({ people });
+    // keep DM tab labels in sync with renames
+    for (const p of people) updateTab("dm:" + p.id, (t) => (t.label === p.name ? t : { ...t, label: p.name }));
+  },
+  setAgents: (agents: Agent[]) => set({ agents }),
+  setVisitors: (visitors: Visitor[]) => set({ visitors }),
+  setOwners: (owners: Owner[]) => set({ owners }),
+  setMyOwner: (myOwner: { id: string; name: string } | null) => set({ myOwner }),
+  setSelected: (selectedId: string | null) => set({ selectedId, prompt: null }),
+  needJoin: () => set({ joinOpen: true }),
+  chatHistory: (msgs: ChatMessage[]) => updateTab("office", (t) => ({ ...t, log: msgs.slice(-OFFICE_MAX), unread: 0 })),
+  chat: (m: ChatMessage) => {
+    const s = get();
+    const mine = m.from === s.me?.id;
+    let key = "office";
+    let where = "Office";
+    if (m.channel.startsWith("room:")) {
+      key = "room";
+      where = roomName(m.channel.slice(5));
+    } else if (m.channel === "dm") {
+      const peer = mine ? m.to ?? "" : m.from;
+      const name = mine ? s.people.find((p) => p.id === peer)?.name ?? "guest" : m.name;
+      key = ensureDM(peer, name);
+      where = "Direct message";
+    }
+    const visible = pushTo(key, m);
+    if (!mine && !visible && (key !== "office" || !s.sideOpen || s.pane !== "chat")) {
+      toast({
+        title: m.name,
+        body: m.text,
+        avatar: s.people.find((p) => p.id === m.from)?.avatar,
+        action: { label: key.startsWith("dm:") ? "Reply" : "Open " + where, run: () => openChat(key) },
+      });
+    }
+  },
+  chatError: (err: string) => systemLine("⚠ " + err),
+  room: (room: string, msgs: ChatMessage[]) => {
+    const s = get();
+    if (!room) {
+      set((st) => ({ tabs: st.tabs.filter((t) => t.key !== "room"), activeTab: st.activeTab === "room" ? "office" : st.activeTab }));
+      return;
+    }
+    const tab: ChatTab = { key: "room", label: roomName(room), log: msgs, unread: 0 };
+    const has = s.tabs.some((t) => t.key === "room");
+    set((st) => ({
+      tabs: has ? st.tabs.map((t) => (t.key === "room" ? tab : t)) : [st.tabs[0], tab, ...st.tabs.slice(1)],
+      activeTab: st.activeTab === "office" || st.activeTab === "room" ? "room" : st.activeTab,
+    }));
+    toast({ title: "You entered " + roomName(room), body: "Only people in this room see its chat.", action: { label: "Open room chat", run: () => openChat("room") } }, 3500);
+  },
+  wave: (msg: { from: string; name: string }) => {
+    const p = get().people.find((x) => x.id === msg.from);
+    toast({ title: `${msg.name} waved at you 👋`, avatar: p?.avatar, action: { label: "Wave back", run: () => get().game?.wave(msg.from) } });
+  },
+  flashPerson: (id: string) => {
+    showPane("people");
+    set({ flashId: id });
+    setTimeout(() => get().flashId === id && set({ flashId: null }), 1600);
+  },
+  promptStatus: (text: string, err: boolean) => set({ prompt: { text, err } }),
+};

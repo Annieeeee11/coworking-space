@@ -19,8 +19,25 @@ import (
 	"time"
 )
 
-//go:embed static
-var staticFS embed.FS
+// web/dist is the Next.js static export (pnpm build copies it here).
+//
+//go:embed all:web
+var webFS embed.FS
+
+// frontend serves the built Next.js app, or a placeholder if it isn't built.
+func frontend() http.Handler {
+	dist, err := fs.Sub(webFS, "web/dist")
+	if err == nil {
+		if _, err = fs.Stat(dist, "index.html"); err == nil {
+			return http.FileServer(http.FS(dist))
+		}
+	}
+	page, _ := webFS.ReadFile("web/placeholder.html")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(page)
+	})
+}
 
 func defaultData() string {
 	for _, k := range []string{"AO_DATA", "AGENT_DATA"} {
@@ -46,6 +63,7 @@ func main() {
 	public := flag.Bool("public", os.Getenv("PUBLIC") == "1", "the office is reachable from the internet: trust only personal links, require a join token for reporters (env PUBLIC=1)")
 	joinToken := flag.String("join-token", os.Getenv("JOIN_TOKEN"), "shared secret reporters must present (env JOIN_TOKEN); required with --public")
 	noLocal := flag.Bool("no-local", os.Getenv("NO_LOCAL") == "1", "hub only: no AO on this machine, agents come from reporters (env NO_LOCAL=1)")
+	devOrigin := flag.String("dev-origin", os.Getenv("DEV_ORIGIN"), "extra browser origin allowed to use the API and websocket, e.g. http://localhost:3000 for the Next dev server")
 	chatDB := flag.String("chat-db", "chat.db", "SQLite file that keeps chat history (\"\" to keep it in memory only); DATABASE_URL (Postgres, e.g. Supabase) wins if set")
 	flag.Parse()
 	listenSet := false
@@ -154,9 +172,9 @@ func main() {
 		go w.Run(ctx, dbPath)
 	}
 
-	sub, _ := fs.Sub(staticFS, "static")
+	allowOrigin(*devOrigin)
 	mux := http.NewServeMux()
-	mux.Handle("/", http.FileServer(http.FS(sub)))
+	mux.Handle("/", frontend())
 	mux.HandleFunc("/ws", hub.ServeWS)
 	mux.HandleFunc("/reporter", office.ServeReporter)
 	mux.HandleFunc("/api/bots", func(rw http.ResponseWriter, r *http.Request) {
@@ -166,7 +184,7 @@ func main() {
 	mux.Handle("/api/prompt", &PromptHandler{Office: office, Hub: hub, AllowAny: *allowAny || *public, WakeLog: "wakes.jsonl"})
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte("ok")) })
 
-	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *listen, Handler: withCORS(mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

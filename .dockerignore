@@ -1,5 +1,10 @@
 .git
+**/node_modules
+apps/web/.next
+apps/web/out
+apps/server/web/dist
 coworking-space
-chat.db*
-wakes.jsonl
-webhook.json
+**/chat.db*
+**/wakes.jsonl
+**/webhook.json
+**/.env*.local

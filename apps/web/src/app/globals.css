@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+@theme {
+  --color-base: #0d0f15;
+  --color-panel: #141720;
+  --color-raised: #1b1f2a;
+  --color-hover: #232836;
+  --color-line: #ffffff14;
+  --color-fg: #e8eaf0;
+  --color-dim: #9096a8;
+  --color-faint: #5f6577;
+  --color-accent: #8b7cff;
+  --color-accent-strong: #7262ff;
+  --color-amber: #f5b544;
+  --color-ok: #3fdc6a;
+  --color-danger: #ff5c5c;
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --animate-pop: pop 0.18s ease-out;
+  --animate-flash: flash 1.6s ease-out;
+
+  @keyframes pop {
+    from { opacity: 0; transform: translateY(6px) scale(0.98); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes flash {
+    0%, 40% { background-color: color-mix(in srgb, var(--color-accent) 28%, transparent); }
+    100% { background-color: transparent; }
+  }
+}
+
+html, body { background: var(--color-base); color: var(--color-fg); }
+body { font-family: var(--font-sans); overscroll-behavior: none; }
+.pixel { image-rendering: pixelated; image-rendering: crisp-edges; }
+::selection { background: color-mix(in srgb, var(--color-accent) 40%, transparent); }
+* { scrollbar-width: thin; scrollbar-color: #ffffff1f transparent; }
