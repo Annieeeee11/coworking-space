@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import clsx from "clsx";
-import { openChat, setTheme, togglePane, useOffice, type Theme } from "@/lib/store";
+import { loadNotify, openChat, setTheme, togglePane, useOffice, type Theme } from "@/lib/store";
 import { startRTC, stopRTC } from "@/lib/rtc";
 import { Stage } from "./Stage";
 import { Rail } from "./Rail";
@@ -10,6 +10,7 @@ import { Sidebar } from "./Sidebar";
 import { MapHud } from "./MapHud";
 import { VideoTiles } from "./VideoTiles";
 import { MediaDock } from "./MediaDock";
+import { VoiceHint } from "./VoiceHint";
 import { AgentCard } from "./AgentCard";
 import { Toasts } from "./Toasts";
 import { JoinDialog } from "./JoinDialog";
@@ -30,6 +31,7 @@ export function Office() {
   useEffect(() => {
     const saved = localStorage.getItem("cw.theme") as Theme | null;
     setTheme(saved === "dark" ? "dark" : "light");
+    loadNotify();
     // the panel starts closed on phones so the map is visible
     if (window.innerWidth < 900) useOffice.setState({ sideOpen: false });
     const onKey = (e: KeyboardEvent) => {
@@ -80,6 +82,7 @@ export function Office() {
         <VideoTiles />
         <AgentCard />
         <Toasts />
+        <VoiceHint />
         <MediaDock />
       </main>
       <JoinDialog />

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Moon, Sun, X } from "lucide-react";
 import { setTheme, useOffice, type Theme } from "@/lib/store";
 import { devices, listDevices, pickDevice } from "@/lib/rtc";
+import { notifySupported, setNotify } from "@/lib/notify";
 
 export function SettingsDialog() {
   const open = useOffice((s) => s.settingsOpen);
@@ -23,6 +24,8 @@ function Settings() {
   const muted = useOffice((s) => s.muted);
   const minimap = useOffice((s) => s.minimap);
   const game = useOffice((s) => s.game);
+  const notify = useOffice((s) => s.notify);
+  const [notifyErr, setNotifyErr] = useState("");
   const close = () => useOffice.setState({ settingsOpen: false });
 
   return (
@@ -59,6 +62,20 @@ function Settings() {
         <Section title="Office">
           <Toggle label="Sound effects" on={!muted} onChange={(v) => game?.setMuted(!v)} />
           <Toggle label="Show the minimap" on={minimap} onChange={(v) => useOffice.setState({ minimap: v })} />
+        </Section>
+
+        <Section title="Notifications">
+          <Toggle
+            label="Desktop notifications"
+            on={notify}
+            onChange={async (v) => {
+              const now = await setNotify(v);
+              useOffice.setState({ notify: now });
+              setNotifyErr(v && !now ? (notifySupported() ? "Your browser blocked notifications. Allow them in the address bar, then try again." : "This browser can't show notifications.") : "");
+            }}
+          />
+          {notifyErr && <p className="text-[12px] text-danger">{notifyErr}</p>}
+          <p className="text-[12px] text-faint">For direct messages, @mentions and waves while the office is in another tab. Focus pauses them.</p>
         </Section>
       </div>
     </div>

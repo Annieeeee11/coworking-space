@@ -3,6 +3,8 @@
 // movement, sound, the websocket); React owns every panel around it and hears
 // about changes through the `ui` callbacks.
 /* eslint-disable */
+import { hearing as hearingRules, focusBlocks } from './hearing.js';
+
 export function createGame(cv, { backend = '', ui }) {
 const cleanups = [];
 const listen = (t, ev, fn, o) => { t.addEventListener(ev, fn, o); cleanups.push(() => t.removeEventListener(ev, fn, o)); };
@@ -197,7 +199,7 @@ spots.push(
   { x: 360, y: 412, dir: 'right', pose: 'sit', word: 'chilling', owner: null }, { x: 492, y: 412, dir: 'left', pose: 'sit', word: 'chilling', owner: null },
   { x: 340, y: 348, dir: 'up', pose: 'stand', word: 'reading', owner: null }, { x: 532, y: 348, dir: 'up', pose: 'stand', word: 'reading', owner: null },
 );
-labels.push({ x: 694, y: 40, t: 'team desks' }, { x: 436, y: 316, t: 'central couches' }, { x: 692, y: 302, t: 'café' });
+labels.push({ x: 694, y: 40, t: 'team desks' }, { x: 436, y: 316, t: 'central couches' }, { x: 692, y: 302, t: 'café' }, { x: 147, y: 350, t: 'stage · spotlight' });
 lamps.push([600, 80], [800, 80], [600, 200], [800, 230], [147, 380], [147, 495], [436, 420], [740, 360], [740, 470], [240, 285], [700, 285]);
 // named areas, for "where am I" and search
 const AREAS = [
@@ -1015,12 +1017,13 @@ function handle(msg) {
     case 'roster': if (msg.owners) setOwners(msg.owners); reconcileBots(msg.bots || [], true); break;
     case 'you': myOwner = msg.owner || null; ui.setMyOwner(myOwner); setOwners(owners); publishAgents(); break;
     case 'repo': setRepo(msg.repo); break;
-    case 'people': reconcilePeople(msg.people || []); break;
+    case 'people': reconcilePeople(msg.people || []); publishNearby(); break;
     case 'chat': if (msg.msg) onChat(msg.msg); break;
     case 'room': onRoom(msg); break;
     case 'wave': onWave(msg); break;
     case 'chatError': ui.chatError(msg.error || 'not sent'); break;
     case 'rtc': ui.rtc && ui.rtc(msg.from, msg.data); break;
+    case 'reaction': ui.reaction && ui.reaction(msg.channel, msg.id, msg.reactions || null); break;
     case 'pos': {
       if (msg.id === selfId) break;
       const p = people.get(msg.id); if (!p) break;
@@ -1167,7 +1170,7 @@ function setMyStatus(s, auto = false) {
   myStatus = s; autoAway = auto;
   if (!auto) localStorage.setItem('cw.status', s);
   if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'status', status: s }));
-  publishMe();
+  publishMe(); publishNearby();
 }
 let awayTimer = null;
 listen(document, 'visibilitychange', () => { // away after 5 minutes in another tab, back when you return
@@ -1193,6 +1196,11 @@ function sendChat(channel, to, text) {
   const msg = { type: 'chat', text, channel };
   if (channel === 'dm') msg.to = to;
   ws.send(JSON.stringify(msg));
+  return true;
+}
+function react(channel, id, emoji) {
+  if (!me || !ws || ws.readyState !== 1 || channel === 'dm') return false;
+  ws.send(JSON.stringify({ type: 'react', channel, id, emoji }));
   return true;
 }
 function onChat(m) {
@@ -1538,21 +1546,29 @@ function placeAt(x, y) {
   return a ? a.name : 'Office';
 }
 function publishPlace() { if (!me) return; const p = placeAt(me.x, me.y); if (p !== lastPlace) { lastPlace = p; ui.setPlace && ui.setPlace(p); } }
-// Who you can hear: everyone in your room, or in the open office anyone within
-// NEAR px who is also in the open office. Rooms are private.
-const NEAR = 64;
-let lastNear = '';
-function nearbyIds() {
-  if (!me) return [];
-  const out = [];
-  for (const p of people.values()) {
-    const was = lastNear.split(',').includes(p.id); // a little slack so calls don't flicker at the edge
-    const d = Math.hypot(p.tx - me.x, p.ty - me.y); // latest reported spot, even when we aren't drawing
-    if (myRoom ? p.room === myRoom : !p.room && d < (was ? NEAR + 24 : NEAR)) out.push(p.id);
-  }
-  return out.sort();
+// ---------- who you hear, and how loud (rules in hearing.js) ----------
+let nearSet = new Set();
+const meVoice = () => ({ x: me.x, y: me.y, room: myRoom, status: myStatus });
+const peopleVoice = () => [...people.values()].map((p) => ({ id: p.id, x: p.tx, y: p.ty, room: p.room, status: p.status })); // latest reported spot, even when we aren't drawing
+function hearing() {
+  if (!me) return { ids: [], gains: {}, blocked: [], spotlight: [], onStage: false };
+  return hearingRules(meVoice(), peopleVoice(), myRoom ? roomById(myRoom) : null, nearSet);
 }
-function publishNearby() { const ids = nearbyIds(), k = ids.join(','); if (k !== lastNear) { lastNear = k; ui.setNearby && ui.setNearby(ids); } }
+let lastNear = '', lastVoice = '', lastGains = {};
+function publishNearby() {
+  const h = hearing(), k = h.ids.join(',');
+  if (k !== lastNear) { lastNear = k; nearSet = new Set(h.ids); ui.setNearby && ui.setNearby(h.ids); }
+  // volumes change smoothly as people walk: only pass on real changes
+  if (h.ids.some((id) => Math.abs((lastGains[id] ?? -1) - h.gains[id]) > 0.02) || Object.keys(lastGains).length !== h.ids.length) {
+    lastGains = h.gains;
+    ui.setGains && ui.setGains(h.gains);
+  }
+  const voice = { onStage: h.onStage, spotlight: h.spotlight, blocked: h.blocked };
+  const vk = JSON.stringify(voice);
+  if (vk !== lastVoice) { lastVoice = vk; ui.setVoice && ui.setVoice(voice); }
+}
+// the media layer asks before answering a call: Focus may have started since it was offered
+function canHear(id) { const p = people.get(id); if (!me) return false; return p ? !focusBlocks(meVoice(), { room: p.room, status: p.status }) : myStatus !== 'focus'; } // unknown yet: their join is still on its way
 // speaking levels, fed by the media layer
 const levels = new Map();
 function speakLevel(id) { return levels.get(id || 'me') || 0; }
@@ -1580,7 +1596,7 @@ function setMedia(mic, cam) { if (ws && ws.readyState === 1 && me) ws.send(JSON.
 let mediaState = { mic: false, cam: false };
 
 // set localStorage cw.debug=1 to inspect the engine from the console
-if (localStorage.getItem('cw.debug')) window.__cw = () => ({ me: me && { x: me.x, y: me.y, path: me.path.length, final: me.final, arrived: me.arrived, visit: me.visit && me.visit.phase }, keys: [...keys], cam: [camX, camY, viewW, viewH], myDesk, myRoom, blockedAtMe: me && isBlocked(me.x, me.y), pathTo: (x, y) => findPath(me.x, me.y, x, y).length });
+if (localStorage.getItem('cw.debug')) window.__cw = () => ({ me: me && { x: me.x, y: me.y, path: me.path.length, final: me.final, arrived: me.arrived, visit: me.visit && me.visit.phase }, keys: [...keys], cam: [camX, camY, viewW, viewH], myDesk, myRoom, hearing: hearing(), blockedAtMe: me && isBlocked(me.x, me.y), pathTo: (x, y) => findPath(me.x, me.y, x, y).length });
 
 // ---------- boot ----------
 let stopped = false;
@@ -1595,11 +1611,11 @@ requestAnimationFrame(loop);
 return {
   join: joinAs,
   setStatus: (s) => setMyStatus(s),
-  sendChat, wave, locate, walkToRoom, select, sendPrompt, emote,
+  sendChat, react, wave, locate, walkToRoom, select, sendPrompt, emote,
   setMuted, isMuted: () => muted,
   zoomIn: () => setZoom(1), zoomOut: () => setZoom(-1),
   recenter: () => { follow = true; panTarget = null; },
-  attachMinimap, places, goToPlace, sendSignal, setMedia, setLevel,
+  attachMinimap, places, goToPlace, sendSignal, setMedia, setLevel, canHear,
   iceServers: () => iceServers,
   leave() { if (ws) { ws.onclose = null; ws.close(); } stopped = true; },
   looks: () => Object.entries(PLAYER_LOOKS).map(([key, l]) => ({ key, label: l.label, preview: fullURL(l) })),

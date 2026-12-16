@@ -50,7 +50,22 @@ type Room struct {
 	W     float64 `json:"w"`
 	H     float64 `json:"h"`
 	Doors []Door  `json:"doors"`
+	// Stage, if set, is a spotlight: everyone in the room hears whoever
+	// stands on it at full volume. Elsewhere in such a room, voices fade
+	// with distance, like in the open office.
+	Stage *Rect `json:"stage,omitempty"`
 }
+
+// Rect is an axis-aligned area on the map.
+type Rect struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
+// Contains reports whether (x, y) is inside r.
+func (r Rect) Contains(x, y float64) bool { return x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H }
 
 var Rooms = []Room{
 	{ID: "huddle-a", Name: "Huddle A", X: 12, Y: 126, W: 84, H: 48, Doors: []Door{{Side: "top", At: 30, W: 18}}},
@@ -64,7 +79,8 @@ var Rooms = []Room{
 	{ID: "booth-2", Name: "Focus booth 2", X: 774, Y: 150, W: 54, H: 60, Doors: []Door{{Side: "bottom", At: 18, W: 18}}},
 	{ID: "booth-3", Name: "Focus booth 3", X: 834, Y: 150, W: 54, H: 60, Doors: []Door{{Side: "bottom", At: 18, W: 18}}},
 	// south wing
-	{ID: "townhall", Name: "Town hall", X: 12, Y: 306, W: 270, H: 138, Doors: []Door{{Side: "top", At: 120, W: 30}}},
+	{ID: "townhall", Name: "Town hall", X: 12, Y: 306, W: 270, H: 138, Doors: []Door{{Side: "top", At: 120, W: 30}},
+		Stage: &Rect{X: 24, Y: 312, W: 246, H: 40}},
 	{ID: "library", Name: "Library", X: 12, Y: 456, W: 270, H: 78, Doors: []Door{{Side: "top", At: 120, W: 30}}},
 	{ID: "garden", Name: "Garden", X: 594, Y: 414, W: 294, H: 120, Doors: []Door{{Side: "top", At: 132, W: 30}}},
 }

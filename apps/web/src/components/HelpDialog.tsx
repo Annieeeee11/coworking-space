@@ -20,12 +20,14 @@ const ROWS: [string[], string][] = [
 ];
 
 const TIPS = [
-  ["🎙️", "Turn on your mic or camera in the bar below. People near you, or in the same room, hear and see you. Walk away to leave."],
+  ["🎙️", "Turn on your mic or camera in the bar below. People near you, or in the same room, hear and see you. Voices get quieter as you walk away."],
+  ["📢", "In Town hall, stand on the stage and everyone in the room hears you."],
   ["🚪", "Walk into a room to join its private chat and call. Leave it to go back to the office chat."],
   ["🪑", "You get your own desk on the team floor, with your name on it. ⌘K → Your desk walks you back."],
   ["🤖", "Click any agent to see what it's doing. If it's yours, type in its card and you'll walk over to tell it."],
   ["👋", "In People, hover over someone to wave, send a direct message or walk to them."],
-  ["🎯", "Set your status to Focus to mute sounds and pop-ups."],
+  ["🎯", "Set your status to Focus to block calls from people walking by and mute pop-ups. Meeting rooms still connect."],
+  ["💬", "In chat, type @ to mention someone, and hover a message to react."],
 ];
 
 export function HelpDialog() {

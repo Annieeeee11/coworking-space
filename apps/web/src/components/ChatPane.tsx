@@ -1,10 +1,11 @@
 "use client";
 
 import clsx from "clsx";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { DoorOpen, Hash, SendHorizontal, X } from "lucide-react";
-import { closeTab, sendChat, switchTab, useOffice } from "@/lib/store";
-import type { ChatMessage } from "@/lib/types";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DoorOpen, Hash, SendHorizontal, SmilePlus, X } from "lucide-react";
+import { closeTab, react, reactChannel, sendChat, switchTab, useOffice } from "@/lib/store";
+import { mentionQuery, mentions, pieces, REACTIONS } from "@/lib/chat";
+import type { ChatMessage, Person, Reactions } from "@/lib/types";
 import { Avatar, Badge } from "./ui";
 
 const time = (ts: number) => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -54,6 +55,10 @@ function Log({ log, kind, label }: { log: ChatMessage[]; kind: string; label: st
   const looks = useOffice((s) => s.looks);
   const people = useOffice((s) => s.people);
   const myAvatar = useOffice((s) => s.me?.avatar);
+  const myName = useOffice((s) => s.me?.name ?? "");
+  const names = useMemo(() => [myName, ...people.map((p) => p.name)], [myName, people]);
+  const canReact = reactChannel(kind) !== null && !!meId;
+  const [picker, setPicker] = useState<string | null>(null); // message id with the emoji picker open
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -94,8 +99,16 @@ function Log({ log, kind, label }: { log: ChatMessage[]; kind: string; label: st
         const prev = log[i - 1];
         const grouped = prev && prev.channel !== "sys" && prev.from === m.from && m.ts - prev.ts < 3 * 60 * 1000;
         const mine = m.from === meId;
+        const forMe = !mine && mentions(m.text, myName);
         return (
-          <div key={m.id + i} className={clsx("group flex gap-2.5 rounded-lg px-1.5 hover:bg-white/[0.03]", grouped ? "py-0.5" : "mt-2 pt-1.5 pb-0.5")}>
+          <div
+            key={m.id + i}
+            className={clsx(
+              "group relative flex gap-2.5 rounded-lg px-1.5 hover:bg-hover/60",
+              grouped ? "py-0.5" : "mt-2 pt-1.5 pb-0.5",
+              forMe && "bg-amber/10 shadow-[inset_2px_0_0] shadow-amber",
+            )}
+          >
             <div className="w-8 shrink-0">{!grouped && <Avatar src={avatarFor(m)} size={32} />}</div>
             <div className="min-w-0 flex-1">
               {!grouped && (
@@ -104,11 +117,122 @@ function Log({ log, kind, label }: { log: ChatMessage[]; kind: string; label: st
                   <span className="text-[11px] text-faint">{time(m.ts)}</span>
                 </div>
               )}
-              <p className="text-[13.5px] leading-[1.45] break-words whitespace-pre-wrap text-fg/90">{m.text}</p>
+              <p className="text-[13.5px] leading-[1.45] break-words whitespace-pre-wrap text-fg/90">
+                <RichText text={m.text} names={names} myName={myName} />
+              </p>
+              {canReact && <ReactionChips reactions={m.reactions} myName={myName} onToggle={(e) => react(kind, m.id, e)} />}
             </div>
+            {canReact && (
+              <button
+                onClick={() => setPicker((x) => (x === m.id ? null : m.id))}
+                title="Add a reaction"
+                aria-label="Add a reaction"
+                className={clsx(
+                  "absolute top-0.5 right-1 grid size-7 place-items-center rounded-lg border border-line bg-panel text-dim shadow-sm transition hover:text-fg",
+                  picker === m.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                )}
+              >
+                <SmilePlus size={14} />
+              </button>
+            )}
+            {picker === m.id && (
+              <EmojiPicker
+                onPick={(e) => { react(kind, m.id, e); setPicker(null); }}
+                onClose={() => setPicker(null)}
+              />
+            )}
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// message text with clickable links and highlighted @mentions; never raw HTML
+function RichText({ text, names, myName }: { text: string; names: string[]; myName: string }) {
+  return (
+    <>
+      {pieces(text, names).map((p, i) =>
+        p.kind === "link" ? (
+          <a key={i} href={p.text} target="_blank" rel="noopener noreferrer nofollow" className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent">
+            {p.text}
+          </a>
+        ) : p.kind === "mention" ? (
+          <span key={i} className={clsx("rounded px-0.5 font-semibold", p.text.slice(1).toLowerCase() === myName.toLowerCase() ? "bg-amber/30 text-fg" : "bg-accent/12 text-accent")}>
+            {p.text}
+          </span>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+function ReactionChips({ reactions, myName, onToggle }: { reactions?: Reactions | null; myName: string; onToggle: (emoji: string) => void }) {
+  const list = Object.entries(reactions ?? {}).filter(([, who]) => who.length);
+  if (!list.length) return null;
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {list.map(([emoji, who]) => {
+        const mine = who.includes(myName);
+        return (
+          <button
+            key={emoji}
+            onClick={() => onToggle(emoji)}
+            title={who.join(", ")}
+            aria-pressed={mine}
+            className={clsx(
+              "flex h-6 items-center gap-1 rounded-full border px-2 text-[12px] font-semibold transition",
+              mine ? "border-accent/50 bg-accent/12 text-accent" : "border-line bg-raised text-dim hover:text-fg",
+            )}
+          >
+            <span className="text-[13px] leading-none">{emoji}</span>
+            {who.length}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => void; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const t = setTimeout(() => window.addEventListener("mousedown", down));
+    window.addEventListener("keydown", key);
+    return () => { clearTimeout(t); window.removeEventListener("mousedown", down); window.removeEventListener("keydown", key); };
+  }, [onClose]);
+  return (
+    <div ref={ref} className="absolute top-8 right-1 z-20 flex animate-pop gap-0.5 rounded-xl border border-line bg-panel p-1 shadow-float">
+      {REACTIONS.map((e) => (
+        <button key={e} onClick={() => onPick(e)} className="grid size-8 place-items-center rounded-lg text-[17px] transition hover:-translate-y-0.5 hover:bg-hover">
+          {e}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// the people list that pops up while typing "@na…"
+function MentionList({ list, sel, onPick }: { list: Person[]; sel: number; onPick: (p: Person) => void }) {
+  return (
+    <div role="listbox" className="absolute inset-x-3 bottom-full mb-1 overflow-hidden rounded-xl border border-line bg-panel p-1 shadow-float">
+      {list.map((p, i) => (
+        <button
+          key={p.id}
+          role="option"
+          aria-selected={i === sel}
+          type="button"
+          onMouseDown={(e) => { e.preventDefault(); onPick(p); }}
+          className={clsx("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px]", i === sel ? "bg-hover" : "hover:bg-hover")}
+        >
+          <Avatar src={p.avatar} size={22} status={p.status} />
+          <span className="truncate font-semibold">{p.name}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -130,7 +254,24 @@ function Composer({ tabKey, label }: { tabKey: string; label: string }) {
   const me = useOffice((s) => s.me);
   const connected = useOffice((s) => s.connected);
   const focusTick = useOffice((s) => s.composerFocus);
+  const people = useOffice((s) => s.people);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const [caret, setCaret] = useState(0);
+  const [sel, setSel] = useState(0);
+  const [mentionOff, setMentionOff] = useState(false); // closed with Escape until the text changes
+  const q = mentionOff ? null : mentionQuery(text, caret);
+  const matches = q
+    ? people.filter((p) => p.id !== me?.id && p.name.toLowerCase().startsWith(q.query.toLowerCase())).slice(0, 5)
+    : [];
+
+  const pick = (p: Person) => {
+    if (!q) return;
+    const next = text.slice(0, q.start) + "@" + p.name + " " + text.slice(caret);
+    const at = q.start + p.name.length + 2;
+    setText(next);
+    setCaret(at);
+    requestAnimationFrame(() => ref.current?.setSelectionRange(at, at));
+  };
 
   useEffect(() => {
     if (focusTick) ref.current?.focus({ preventScroll: true });
@@ -156,13 +297,14 @@ function Composer({ tabKey, label }: { tabKey: string; label: string }) {
 
   return (
     <form
-      className="border-t border-line p-3"
+      className="relative border-t border-line p-3"
       onSubmit={(e) => {
         e.preventDefault();
         submit();
       }}
     >
       {err && <div className="mb-2 text-[12px] text-danger">{err}</div>}
+      {matches.length > 0 && <MentionList list={matches} sel={Math.min(sel, matches.length - 1)} onPick={pick} />}
       {!me ? (
         <button type="button" onClick={() => useOffice.setState({ joinOpen: true })} className="h-11 w-full rounded-xl bg-accent text-[13.5px] font-semibold text-white hover:bg-accent-strong">
           Join the office to chat
@@ -174,8 +316,26 @@ function Composer({ tabKey, label }: { tabKey: string; label: string }) {
             rows={1}
             value={text}
             maxLength={400}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setSel(0); setMentionOff(false); }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={(e) => {
+              if (matches.length && !e.nativeEvent.isComposing) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSel((i) => (i + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+                  return;
+                }
+                if (e.key === "Enter" || e.key === "Tab") {
+                  e.preventDefault();
+                  pick(matches[Math.min(sel, matches.length - 1)]);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setMentionOff(true);
+                  return;
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 submit();
@@ -197,7 +357,7 @@ function Composer({ tabKey, label }: { tabKey: string; label: string }) {
       {me && (
         <div className="mt-1.5 flex justify-between gap-2 px-1 text-[11px]">
           <span className={clsx("truncate", tabKey === "office" && myRoom ? "text-amber" : "text-faint")}>{audience}</span>
-          <span className="shrink-0 text-faint">Enter to send</span>
+          <span className="shrink-0 text-faint">@ to mention · Enter to send</span>
         </div>
       )}
     </form>

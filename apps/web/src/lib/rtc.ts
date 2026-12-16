@@ -25,6 +25,8 @@ const set = useOffice.setState;
 const get = useOffice.getState;
 
 const peers = new Map<string, Peer>();
+let gains: Record<string, number> = {}; // 0..1 per person, from the engine (distance, stage)
+const volumeOf = (id: string) => Math.max(0, Math.min(1, gains[id] ?? 1));
 let micTrack: MediaStreamTrack | null = null;
 let camTrack: MediaStreamTrack | null = null;
 let local: MediaStream | null = null;
@@ -59,6 +61,7 @@ function newPeer(id: string): Peer {
   const audio = new Audio();
   audio.autoplay = true;
   audio.srcObject = stream;
+  audio.volume = volumeOf(id);
   const peer: Peer = { id, pc, stream, audio, pending: [] };
   peers.set(id, peer);
 
@@ -111,6 +114,11 @@ async function onSignal(from: string, raw: unknown) {
   let p = peers.get(from);
   if (data.sdp) {
     if (data.sdp.type === "offer") {
+      // Focus may have started since they called: turn it down
+      if (get().game && !get().game!.canHear(from)) {
+        if (p) close(from);
+        return send(from, { bye: true });
+      }
       if (p && p.pc.signalingState !== "stable") close(from); // a crossed offer: start over
       p = peers.get(from) ?? newPeer(from);
       await p.pc.setRemoteDescription(data.sdp);
@@ -132,6 +140,11 @@ async function onSignal(from: string, raw: unknown) {
     if (p.pc.remoteDescription) await p.pc.addIceCandidate(data.candidate).catch(() => {});
     else p.pending.push(data.candidate);
   }
+}
+
+function onGains(next: Record<string, number>) {
+  gains = next;
+  for (const p of peers.values()) p.audio.volume = volumeOf(p.id);
 }
 
 function onNearby(ids: string[]) {
@@ -259,6 +272,7 @@ function readMeters() {
 
 export function startRTC() {
   rtcHooks.nearby = onNearby;
+  rtcHooks.gains = onGains;
   rtcHooks.signal = (from, data) => { onSignal(from, data).catch(() => close(from)); };
   return stopRTC;
 }
@@ -272,5 +286,6 @@ export function stopRTC() {
   meterTimer = null;
   meters.clear();
   set({ mic: false, cam: false, local: null, streams: {}, speaking: {} });
-  rtcHooks.nearby = rtcHooks.signal = undefined;
+  rtcHooks.nearby = rtcHooks.signal = rtcHooks.gains = undefined;
+  gains = {};
 }

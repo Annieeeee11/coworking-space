@@ -7,7 +7,7 @@
     "dev:demo": "concurrently -k -n server,web -c yellow,cyan \"pnpm dev:server --demo --chat-db=\" \"pnpm --filter web dev\"",
     "dev:server": "cd apps/server && go run . --listen 127.0.0.1:8040 --dev-origin http://localhost:3000",
     "build": "pnpm --filter web build && node scripts/copy-web.mjs && cd apps/server && go build -o ../../coworking-space .",
-    "test": "cd apps/server && go vet ./... && go test ./... && cd ../.. && pnpm --filter web lint && pnpm --filter web typecheck",
+    "test": "cd apps/server && go vet ./... && go test ./... && cd ../.. && pnpm --filter web lint && pnpm --filter web typecheck && pnpm --filter web test:unit",
     "lint": "pnpm --filter web lint"
   },
   "devDependencies": {

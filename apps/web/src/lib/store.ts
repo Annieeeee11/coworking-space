@@ -1,7 +1,9 @@
 "use client";
 
 import { create } from "zustand";
-import type { Agent, ChatMessage, Game, Look, Me, Owner, Person, Room, Status, Visitor } from "./types";
+import type { Agent, ChatMessage, Game, Look, Me, Owner, Person, Reactions, Room, Status, Visitor, Voice } from "./types";
+import { mentions } from "./chat";
+import { desktopNotify, notifyOn } from "./notify";
 
 export type Pane = "people" | "chat" | "agents" | "activity";
 export type Theme = "light" | "dark";
@@ -33,7 +35,7 @@ export interface Toast {
 export const STATUS: Record<Status, { label: string; color: string; hint: string }> = {
   active: { label: "Available", color: "#3fdc6a", hint: "Open to chat" },
   busy: { label: "Busy", color: "#ff5c5c", hint: "Heads down, ping if urgent" },
-  focus: { label: "Focus", color: "#a78bfa", hint: "Mutes sounds and pop-ups" },
+  focus: { label: "Focus", color: "#a78bfa", hint: "Blocks nearby calls, mutes pop-ups" },
   away: { label: "Away", color: "#f2b544", hint: "Stepped out" },
 };
 
@@ -84,6 +86,8 @@ interface State {
   activity: Activity[];
   activityUnread: number;
   left: boolean;
+  voice: Voice;
+  notify: boolean; // desktop notifications
 }
 
 export const useOffice = create<State>(() => ({
@@ -128,6 +132,8 @@ export const useOffice = create<State>(() => ({
   activity: [],
   activityUnread: 0,
   left: false,
+  voice: { onStage: false, spotlight: [], blocked: [] },
+  notify: false,
 }));
 
 export function setTheme(theme: Theme) {
@@ -230,6 +236,16 @@ function pushTo(key: string, msg: ChatMessage, max = OFFICE_MAX) {
   return visible;
 }
 
+/** Office/room chat channel for a tab, or null where reactions aren't kept (DMs). */
+export function reactChannel(tabKey: string): string | null {
+  return tabKey === "office" ? "office" : tabKey === "room" ? "room" : null;
+}
+
+export function react(tabKey: string, id: string, emoji: string) {
+  const ch = reactChannel(tabKey);
+  if (ch) get().game?.react(ch, id, emoji);
+}
+
 export function systemLine(text: string) {
   const key = get().activeTab;
   updateTab(key, (t) => ({
@@ -281,6 +297,7 @@ export const uiBridge = {
   chat: (m: ChatMessage) => {
     const s = get();
     const mine = m.from === s.me?.id;
+    const forMe = !mine && !!s.me && mentions(m.text, s.me.name);
     let key = "office";
     let where = "Office";
     if (m.channel.startsWith("room:")) {
@@ -293,14 +310,22 @@ export const uiBridge = {
       where = "Direct message";
     }
     const visible = pushTo(key, m);
-    if (!mine && !visible && (key !== "office" || !s.sideOpen || s.pane !== "chat")) {
+    // an @mention always gets a pop-up, even with the office chat open on another tab
+    if (!mine && !visible && (forMe || key !== "office" || !s.sideOpen || s.pane !== "chat")) {
       toast({
-        title: m.name,
+        title: forMe ? `${m.name} mentioned you` : m.name,
         body: m.text,
         avatar: s.people.find((p) => p.id === m.from)?.avatar,
         action: { label: key.startsWith("dm:") ? "Reply" : "Open " + where, run: () => openChat(key) },
       });
     }
+    if (!mine && s.me?.status !== "focus" && (forMe || key.startsWith("dm:"))) {
+      desktopNotify(forMe ? `${m.name} mentioned you in ${where}` : `${m.name} (direct message)`, m.text, () => openChat(key));
+    }
+  },
+  reaction: (channel: string, id: string, reactions: Reactions | null) => {
+    const key = channel === "office" ? "office" : channel === "room:" + get().me?.room ? "room" : null;
+    if (key) updateTab(key, (t) => ({ ...t, log: t.log.map((m) => (m.id === id ? { ...m, reactions } : m)) }));
   },
   chatError: (err: string) => systemLine("⚠ " + err),
   room: (room: string, msgs: ChatMessage[]) => {
@@ -320,6 +345,7 @@ export const uiBridge = {
   wave: (msg: { from: string; name: string }) => {
     const p = get().people.find((x) => x.id === msg.from);
     toast({ title: `${msg.name} waved at you 👋`, avatar: p?.avatar, action: { label: "Wave back", run: () => get().game?.wave(msg.from) } });
+    if (get().me?.status !== "focus") desktopNotify(`${msg.name} waved at you 👋`, "Open the office to wave back.");
   },
   flashPerson: (id: string) => {
     showPane("people");
@@ -333,8 +359,19 @@ export const uiBridge = {
     set({ nearby });
     rtcHooks.nearby?.(nearby);
   },
+  setGains: (gains: Record<string, number>) => rtcHooks.gains?.(gains), // per-call volume: not UI state
+  setVoice: (voice: Voice) => set({ voice }),
   rtc: (from: string, data: unknown) => rtcHooks.signal?.(from, data),
 };
 
 // the media layer (lib/rtc.ts) plugs in here
-export const rtcHooks: { nearby?: (ids: string[]) => void; signal?: (from: string, data: unknown) => void } = {};
+export const rtcHooks: {
+  nearby?: (ids: string[]) => void;
+  signal?: (from: string, data: unknown) => void;
+  gains?: (gains: Record<string, number>) => void;
+} = {};
+
+/** Reads the saved desktop-notification choice into the store. */
+export function loadNotify() {
+  set({ notify: notifyOn() });
+}

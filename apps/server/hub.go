@@ -40,6 +40,9 @@ type ChatMessage struct {
 	Look    string `json:"look"`
 	Text    string `json:"text"`
 	TS      int64  `json:"ts"`
+	// Reactions maps an emoji to who reacted with it. Never change a map in
+	// place; see toggleReaction.
+	Reactions map[string][]string `json:"reactions,omitempty"`
 }
 
 const chatKeep = 100     // office history
@@ -301,7 +304,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 	conn.SetReadLimit(32 << 10) // WebRTC offers are a few KB
 	var lastMove, lastEmote time.Time
-	var chatTimes, waveTimes, rtcTimes []time.Time
+	var chatTimes, waveTimes, rtcTimes, reactTimes []time.Time
 	for {
 		var msg struct {
 			Type    string          `json:"type"`
@@ -318,7 +321,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			Status  string          `json:"status"`
 			Mic     bool            `json:"mic"`
 			Cam     bool            `json:"cam"`
-			Desk    bool            `json:"desk"` // join: start at my desk
+			Desk    bool            `json:"desk"`  // join: start at my desk
+			ID      string          `json:"id"`    // react: the message
+			Emoji   string          `json:"emoji"` // react
 			Data    json.RawMessage `json:"data"`
 		}
 		if err := conn.ReadJSON(&msg); err != nil {
@@ -377,6 +382,34 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			default:
 				// never guess: an unknown channel must not leak into the office chat
 				h.sendTo(c, map[string]any{"type": "chatError", "error": "unknown chat channel"})
+			}
+
+		case "react":
+			if !reactionEmoji[msg.Emoji] || msg.ID == "" || !rateLimit(&reactTimes, 10, 5*time.Second) {
+				continue
+			}
+			h.mu.Lock()
+			from := c.person
+			h.mu.Unlock()
+			channel := "office"
+			switch {
+			case msg.Channel == "room" || strings.HasPrefix(msg.Channel, "room:"):
+				if from.Room == "" {
+					continue
+				}
+				channel = "room:" + from.Room // only the room you're standing in
+			case msg.Channel != "office" && msg.Channel != "":
+				continue
+			}
+			m, _, ok := h.toggleReaction(channel, msg.ID, msg.Emoji, from.Name)
+			if !ok {
+				continue
+			}
+			ev := map[string]any{"type": "reaction", "channel": channel, "id": m.ID, "reactions": m.Reactions}
+			if channel == "office" {
+				h.Broadcast(ev)
+			} else {
+				h.sendWhere(func(x *client) bool { return x.joined && x.person.Room == from.Room }, ev)
 			}
 
 		case "status":

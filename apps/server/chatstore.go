@@ -20,7 +20,7 @@ type ChatStore struct {
 	pg      bool
 	saves   atomic.Int64
 	lastOrd int64
-	queue   chan ChatMessage
+	queue   chan func() error // writes, run one at a time in order
 	drained chan struct{}
 	Driver  string // "sqlite" or "postgres", for the startup log
 }
@@ -35,7 +35,14 @@ const chatSchema = `CREATE TABLE IF NOT EXISTS chat_messages (
 	ts      BIGINT NOT NULL,
 	ord     BIGINT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS chat_messages_channel_ord ON chat_messages (channel, ord)`
+CREATE INDEX IF NOT EXISTS chat_messages_channel_ord ON chat_messages (channel, ord);
+CREATE TABLE IF NOT EXISTS chat_reactions (
+	msg_id TEXT NOT NULL,
+	emoji  TEXT NOT NULL,
+	name   TEXT NOT NULL,
+	ord    BIGINT NOT NULL,
+	PRIMARY KEY (msg_id, emoji, name)
+)`
 
 // OpenChatStore opens Postgres when databaseURL is set, otherwise the SQLite
 // file at path. It creates the table if needed.
@@ -63,11 +70,11 @@ func OpenChatStore(databaseURL, path string) (*ChatStore, error) {
 			return nil, fmt.Errorf("chat store (%s): %w", s.Driver, err)
 		}
 	}
-	s.queue, s.drained = make(chan ChatMessage, 256), make(chan struct{})
+	s.queue, s.drained = make(chan func() error, 256), make(chan struct{})
 	go func() {
-		defer close(s.drained) // one writer, so messages are saved in the order they were sent
-		for m := range s.queue {
-			if err := s.Save(m); err != nil {
+		defer close(s.drained) // one writer, so writes happen in the order they were made
+		for write := range s.queue {
+			if err := write(); err != nil {
 				log.Printf("chat store: %v", err)
 			}
 		}
@@ -78,10 +85,20 @@ func OpenChatStore(databaseURL, path string) (*ChatStore, error) {
 // Enqueue saves a message in the background, keeping send order. If the
 // database is too slow and the queue is full, the message stays in memory only.
 func (s *ChatStore) Enqueue(m ChatMessage) {
+	s.push(func() error { return s.Save(m) }, "message")
+}
+
+// EnqueueReaction saves a reaction being added (on) or removed, in order with
+// the messages it belongs to.
+func (s *ChatStore) EnqueueReaction(msgID, emoji, name string, on bool) {
+	s.push(func() error { return s.SaveReaction(msgID, emoji, name, on) }, "reaction")
+}
+
+func (s *ChatStore) push(write func() error, what string) {
 	select {
-	case s.queue <- m:
+	case s.queue <- write:
 	default:
-		log.Printf("chat store: queue full, not saving one message")
+		log.Printf("chat store: queue full, not saving one %s", what)
 	}
 }
 
@@ -131,10 +148,57 @@ func (s *ChatStore) Recent(channel string, limit int) ([]ChatMessage, error) {
 		}
 		out = append(out, m)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
-	return out, rows.Err()
+	return out, s.loadReactions(ctx, out)
+}
+
+// loadReactions fills in the reactions of msgs.
+func (s *ChatStore) loadReactions(ctx context.Context, msgs []ChatMessage) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	at := make(map[string]int, len(msgs))
+	args := make([]any, len(msgs))
+	for i, m := range msgs {
+		at[m.ID], args[i] = i, m.ID
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?, ", len(msgs)), ", ")
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT msg_id, emoji, name FROM chat_reactions WHERE msg_id IN (`+marks+`) ORDER BY ord`), args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, emoji, name string
+		if err := rows.Scan(&id, &emoji, &name); err != nil {
+			return err
+		}
+		m := &msgs[at[id]]
+		if m.Reactions == nil {
+			m.Reactions = map[string][]string{}
+		}
+		m.Reactions[emoji] = append(m.Reactions[emoji], name)
+	}
+	return rows.Err()
+}
+
+// SaveReaction stores one reaction being added (on) or removed.
+func (s *ChatStore) SaveReaction(msgID, emoji, name string, on bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var err error
+	if on {
+		_, err = s.db.ExecContext(ctx, s.q(`INSERT INTO chat_reactions (msg_id, emoji, name, ord) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`),
+			msgID, emoji, name, time.Now().UnixNano())
+	} else {
+		_, err = s.db.ExecContext(ctx, s.q(`DELETE FROM chat_reactions WHERE msg_id = ? AND emoji = ? AND name = ?`), msgID, emoji, name)
+	}
+	return err
 }
 
 // Save stores one message now, and now and then trims old ones. Call it from
@@ -161,8 +225,12 @@ func (s *ChatStore) Save(m ChatMessage) error {
 func (s *ChatStore) Trim(channel string, keep int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM chat_messages WHERE channel = ? AND id NOT IN
-		(SELECT id FROM chat_messages WHERE channel = ? ORDER BY ord DESC LIMIT ?)`), channel, channel, keep)
+	if _, err := s.db.ExecContext(ctx, s.q(`DELETE FROM chat_messages WHERE channel = ? AND id NOT IN
+		(SELECT id FROM chat_messages WHERE channel = ? ORDER BY ord DESC LIMIT ?)`), channel, channel, keep); err != nil {
+		return err
+	}
+	// reactions on messages that are gone
+	_, err := s.db.ExecContext(ctx, `DELETE FROM chat_reactions WHERE msg_id NOT IN (SELECT id FROM chat_messages)`)
 	return err
 }
 

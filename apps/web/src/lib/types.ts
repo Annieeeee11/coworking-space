@@ -76,7 +76,11 @@ export interface ChatMessage {
   look?: string;
   text: string;
   ts: number;
+  reactions?: Reactions | null;
 }
+
+// emoji -> names of who reacted, in order
+export type Reactions = Record<string, string[]>;
 
 export interface Look {
   key: string;
@@ -107,7 +111,17 @@ export interface UI {
   setZoom(z: number): void;
   setPlace(name: string): void;
   setNearby(ids: string[]): void;
+  setGains(gains: Record<string, number>): void;
+  setVoice(v: Voice): void;
   rtc(from: string, data: unknown): void;
+  reaction(channel: string, id: string, reactions: Reactions | null): void;
+}
+
+// what the engine says about voice right now
+export interface Voice {
+  onStage: boolean; // you're on a stage: everyone in the room hears you
+  spotlight: string[]; // people on the stage of your room
+  blocked: string[]; // people close by you can't hear because one of you is in Focus
 }
 
 export interface Game {
@@ -135,5 +149,7 @@ export interface Game {
   setMedia(mic: boolean, cam: boolean): void;
   setLevel(id: string | null, level: number): void;
   iceServers(): RTCIceServer[] | null;
+  canHear(id: string): boolean;
+  react(channel: string, id: string, emoji: string): boolean;
   leave(): void;
 }
