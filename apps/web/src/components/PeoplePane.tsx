@@ -7,7 +7,7 @@ const noop = () => () => {};
 import { Check, Copy, DoorOpen, Hand, Lock, MapPin, MessageCircle, MicOff, MoreHorizontal, Search, ShieldCheck } from "lucide-react";
 import { knockOn, openDM, STATUS, toast, useOffice } from "@/lib/store";
 import type { Person } from "@/lib/types";
-import { Avatar, Button, IconButton, SectionTitle, StatusDot } from "./ui";
+import { Avatar, AvatarStack, Button, IconButton, SectionTitle, StatusDot } from "./ui";
 import { StatusMenu } from "./StatusMenu";
 import { PersonMenu } from "./PersonMenu";
 
@@ -18,6 +18,7 @@ export function PeoplePane() {
   const locks = useOffice((s) => s.locks);
   const rooms = useOffice((s) => s.rooms);
   const game = useOffice((s) => s.game);
+  const speaking = useOffice((s) => s.speaking);
 
   const mine = useOffice((s) => s.mine);
   const admin = useOffice((s) => s.admin);
@@ -64,12 +65,17 @@ export function PeoplePane() {
                   <span className="truncate">{r.name}</span>
                 </div>
                 <div className="flex h-6 items-center justify-between">
-                  <div className="flex -space-x-1.5">
-                    {inside.slice(0, 4).map((p) => (
-                      <Avatar key={p.id} src={p.avatar} size={22} className="rounded-[8px] ring-2 ring-raised" />
-                    ))}
-                    {inside.length === 0 && <span className="text-[11.5px] text-faint">Empty</span>}
-                  </div>
+                  {inside.length ? (
+                    <AvatarStack
+                      people={inside.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, status: p.status, talking: !!speaking[p.self ? "me" : p.id] }))}
+                      size={24}
+                      max={4}
+                      variant="stack"
+                      ring={here ? "ring-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-panel))]" : "ring-[color-mix(in_srgb,var(--color-raised)_60%,var(--color-panel))]"}
+                    />
+                  ) : (
+                    <span className="text-[11.5px] text-faint">Empty</span>
+                  )}
                   <span className={clsx("text-[11px] font-semibold", here ? "text-accent" : "text-dim opacity-0 group-hover:opacity-100")}>
                     {here ? "You're here" : shut ? "Knock" : "Go →"}
                   </span>
@@ -134,7 +140,7 @@ function PersonRow({ p, roomLabel }: { p: Person & { self?: boolean }; roomLabel
         </>
       ) : (
         <div className="flex gap-0.5 opacity-100 transition min-[900px]:opacity-0 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:opacity-100">
-          <IconButton label={`Wave at ${p.name}`} className="size-8" onClick={() => game?.wave(p.id) && toast({ title: `You waved at ${p.name} 👋` }, 2000)}>
+          <IconButton label={`Wave at ${p.name}`} className="size-8" onClick={() => game?.wave(p.id) && toast({ kind: "success", title: `You waved at ${p.name} 👋` }, 2000)}>
             <Hand size={15} />
           </IconButton>
           <IconButton label={`Message ${p.name}`} className="size-8" onClick={() => openDM(p.id)}>

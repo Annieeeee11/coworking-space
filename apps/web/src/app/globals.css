@@ -20,10 +20,15 @@
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --animate-pop: pop 0.18s ease-out;
   --animate-flash: flash 1.6s ease-out;
+  --animate-talk: talk 1.2s ease-in-out infinite;
 
   @keyframes pop {
     from { opacity: 0; transform: translateY(6px) scale(0.98); }
     to { opacity: 1; transform: none; }
+  }
+  @keyframes talk {
+    0%, 70%, 100% { opacity: 0.35; transform: none; }
+    35% { opacity: 1; transform: translateY(-1px); }
   }
   @keyframes flash {
     0%, 40% { background-color: color-mix(in srgb, var(--color-accent) 28%, transparent); }

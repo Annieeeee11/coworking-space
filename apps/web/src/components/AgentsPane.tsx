@@ -1,12 +1,13 @@
 "use client";
 
 import clsx from "clsx";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import { useOffice } from "@/lib/store";
 import type { Agent } from "@/lib/types";
 import { Avatar, Pill, SectionTitle, agentState } from "./ui";
 import { BringAgents } from "./BringAgents";
+import { PeoplePicker } from "./PeoplePicker";
 
 const ORDER: Record<string, number> = { wait: 0, blocked: 1, work: 2, idle: 3, sleep: 4 };
 
@@ -17,11 +18,20 @@ export function AgentsPane() {
   const myOwner = useOffice((s) => s.myOwner);
   const visitors = useOffice((s) => s.visitors);
   const myName = useOffice((s) => s.me?.name ?? "");
-  const [ownerFilter, setOwnerFilter] = useState<string | null>(null);
+  const [ownerFilter, setOwnerFilter] = useState<string[]>([]); // empty: everyone's agents
+  const ownerItems = useMemo(
+    () =>
+      owners.map((o) => {
+        const n = agents.filter((a) => a.ownerId === o.id).length;
+        return { id: o.id, name: myOwner?.id === o.id ? `${o.name} (you)` : o.name, sub: `${n} ${n === 1 ? "agent" : "agents"}`, color: o.color };
+      }),
+    [owners, agents, myOwner],
+  );
 
+  const picked = ownerFilter.filter((id) => owners.some((o) => o.id === id)); // someone who left no longer filters
   const needle = q.trim().toLowerCase();
   const list = agents
-    .filter((a) => !ownerFilter || a.ownerId === ownerFilter)
+    .filter((a) => !picked.length || picked.includes(a.ownerId))
     .filter((a) => !needle || [a.name, a.task, a.title, a.owner, a.harness].some((x) => x?.toLowerCase().includes(needle)))
     .sort((a, b) => (ORDER[a.mode] ?? 3) - (ORDER[b.mode] ?? 3) || a.name.localeCompare(b.name));
   const groups = [
@@ -37,24 +47,7 @@ export function AgentsPane() {
           <Search size={15} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search agents, tasks, owners" className="min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-faint" />
         </label>
-        {owners.length > 1 && (
-          <div className="flex flex-wrap gap-1">
-            <button onClick={() => setOwnerFilter(null)} className={clsx("rounded-lg px-2 py-1 text-[12px] font-semibold", !ownerFilter ? "bg-fg text-base" : "bg-raised text-dim hover:text-fg")}>
-              Everyone
-            </button>
-            {owners.map((o) => (
-              <button
-                key={o.id}
-                onClick={() => setOwnerFilter(ownerFilter === o.id ? null : o.id)}
-                className={clsx("flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-semibold", ownerFilter === o.id ? "bg-fg text-base" : "bg-raised text-dim hover:text-fg")}
-              >
-                <span className="size-2 rounded-full" style={{ background: o.color }} />
-                {o.name}
-                {myOwner?.id === o.id && " (you)"}
-              </button>
-            ))}
-          </div>
-        )}
+        {owners.length > 1 && <PeoplePicker label="Whose agents" allLabel="Everyone's agents" items={ownerItems} selected={ownerFilter} onChange={setOwnerFilter} />}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">

@@ -65,6 +65,96 @@ export function Avatar({ src, size = 32, status, className, ring }: { src?: stri
   );
 }
 
+export type StackPerson = { id: string; name: string; avatar?: string; color?: string; status?: Status; talking?: boolean };
+
+export const initials = (name: string) =>
+  name
+    .replace(/\(.*?\)/g, "") // "host (you)" → "host"
+    .split(/\s+/)
+    .map((w) => w.match(/[\p{L}\p{N}]/u)?.[0] ?? "")
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase() || "?";
+
+/**
+ * A few faces in a row, then "+N". "row" sits them side by side with a small
+ * overlap; "stack" overlaps them tightly. Each shows its status dot, or a "•••"
+ * badge while they talk. `ring` is the colour behind the stack (a Tailwind ring
+ * class), so the cut-out edges match it.
+ */
+export function AvatarStack({
+  people,
+  max = 4,
+  size = 28,
+  variant = "row",
+  ring = "ring-panel",
+  className,
+}: {
+  people: StackPerson[];
+  max?: number;
+  size?: number;
+  variant?: "row" | "stack";
+  ring?: string;
+  className?: string;
+}) {
+  if (!people.length) return null;
+  const shown = people.slice(0, people.length > max ? max - 1 : max);
+  const more = people.length - shown.length;
+  const overlap = Math.round(size * (variant === "stack" ? 0.32 : 0.1));
+  const dot = Math.max(8, Math.round(size * 0.32));
+  const names = people.map((p) => p.name);
+  const label = names.length > shown.length ? `${shown.map((p) => p.name).join(", ")} and ${more} more` : names.join(", ");
+  const circle = clsx("relative grid shrink-0 place-items-center rounded-full ring-2", ring);
+
+  return (
+    <span role="img" aria-label={label} className={clsx("flex items-center", className)}>
+      {shown.map((p, i) => (
+        <span key={p.id} title={p.name} className={circle} style={{ width: size, height: size, marginLeft: i ? -overlap : 0, zIndex: shown.length - i + 1 }}>
+          <span className="grid size-full place-items-center overflow-hidden rounded-full bg-raised" style={!p.avatar && p.color ? { background: p.color } : undefined}>
+            {p.avatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={p.avatar} alt="" className="pixel size-full object-cover object-top" draggable={false} />
+            ) : (
+              <span className={clsx("font-semibold", p.color ? "text-white" : "text-dim")} style={{ fontSize: Math.round(size * 0.38) }}>
+                {initials(p.name)}
+              </span>
+            )}
+          </span>
+          {p.talking ? (
+            <span
+              title={`${p.name} is talking`}
+              className={clsx("absolute -right-1 -bottom-0.5 flex items-center justify-center gap-[2px] rounded-full bg-fg ring-2", ring)}
+              style={{ height: dot + 2, paddingInline: Math.round(dot / 3) }}
+            >
+              {[0, 1, 2].map((d) => (
+                <span key={d} className="size-[3px] rounded-full bg-panel motion-safe:animate-talk" style={{ animationDelay: `${d * 0.18}s` }} />
+              ))}
+            </span>
+          ) : (
+            p.status && (
+              <span
+                title={STATUS[p.status].label}
+                className={clsx("absolute right-0 bottom-0 rounded-full ring-2", ring)}
+                style={{ width: dot, height: dot, background: STATUS[p.status].color, transform: "translate(15%, 15%)" }}
+              />
+            )
+          )}
+        </span>
+      ))}
+      {more > 0 && (
+        <span
+          className={clsx(circle, "bg-hover leading-none font-semibold text-dim tabular-nums")}
+          // tucked under the last face like the others, with the count centred in the part you can see
+          style={{ width: size, height: size, marginLeft: -overlap, paddingLeft: overlap, zIndex: 1, fontSize: Math.round(size * (more > 9 ? 0.34 : 0.4)) }}
+        >
+          +{more > 99 ? 99 : more}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function StatusDot({ status, className }: { status: Status; className?: string }) {
   return <span title={STATUS[status].label} className={clsx("inline-block size-2.5 rounded-full", className)} style={{ background: STATUS[status].color }} />;
 }

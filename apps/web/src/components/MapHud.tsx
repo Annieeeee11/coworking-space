@@ -1,10 +1,10 @@
 "use client";
 
 import clsx from "clsx";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { LocateFixed, MapPin, Minus, PanelLeft, Plus, WifiOff } from "lucide-react";
-import { totalUnread, useOffice } from "@/lib/store";
-import { Badge } from "./ui";
+import { togglePane, totalUnread, useOffice } from "@/lib/store";
+import { AvatarStack, Badge, type StackPerson } from "./ui";
 
 const float = "pointer-events-auto rounded-xl border border-line bg-panel/95 shadow-float backdrop-blur";
 
@@ -18,7 +18,17 @@ export function MapHud() {
   const minimap = useOffice((s) => s.minimap);
   const zoom = useOffice((s) => s.zoom);
   const nAgents = useOffice((s) => s.agents.length);
-  const nPeople = useOffice((s) => s.people.length + (s.me ? 1 : 0));
+  const people = useOffice((s) => s.people);
+  const speaking = useOffice((s) => s.speaking);
+  // you first, then everyone else
+  const faces = useMemo<StackPerson[]>(
+    () => [
+      ...(me ? [{ id: "me", name: `${me.name} (you)`, avatar: me.avatar, status: me.status, talking: !!speaking.me }] : []),
+      ...people.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, status: p.status, talking: !!speaking[p.id] })),
+    ],
+    [me, people, speaking],
+  );
+  const nPeople = faces.length;
   const unread = useOffice(() => totalUnread());
   const mini = useRef<HTMLCanvasElement>(null);
 
@@ -45,11 +55,17 @@ export function MapHud() {
             {place}
           </div>
         )}
-        <div className={clsx(float, "flex h-10 items-center gap-1.5 px-3 text-[12.5px] text-dim max-[519px]:hidden")}>
+        <button
+          type="button"
+          onClick={() => togglePane("people")}
+          title="People and rooms (P)"
+          className={clsx(float, "flex h-10 items-center gap-1.5 px-3 text-[12.5px] text-dim transition hover:bg-hover max-[519px]:hidden", nPeople > 0 && "pl-1.5")}
+        >
+          <AvatarStack people={faces} size={26} max={4} ring="ring-panel" className="mr-1" />
           <span className="font-semibold text-fg tabular-nums">{nPeople}</span> {nPeople === 1 ? "person" : "people"}
           <span className="text-faint">·</span>
           <span className="font-semibold text-fg tabular-nums">{nAgents}</span> agents
-        </div>
+        </button>
         {!connected && (
           <div className="pointer-events-auto ml-auto flex h-10 items-center gap-1.5 rounded-xl border border-amber/40 bg-amber/15 px-3 text-[13px] font-semibold text-amber-700 backdrop-blur dark:text-amber">
             <WifiOff size={14} /> Reconnecting…

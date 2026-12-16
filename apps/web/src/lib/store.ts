@@ -29,6 +29,8 @@ export interface Toast {
   title: string;
   body?: string;
   avatar?: string;
+  /** the icon when there's no avatar: done (green tick), info (default) or a problem (red cross) */
+  kind?: "success" | "info" | "error";
   action?: { label: string; run: () => void };
 }
 
@@ -65,6 +67,7 @@ interface State {
   joinOpen: boolean;
   helpOpen: boolean;
   agentsIntro: boolean; // the "Bring your AI agents" pop-up after entering
+  welcomeBack: boolean; // the hello when you walk straight back in
   flashId: string | null;
   prompt: { text: string; err: boolean } | null;
   composerFocus: number; // bump to focus the chat composer
@@ -154,6 +157,7 @@ export const useOffice = create<State>(() => ({
   joinOpen: false,
   helpOpen: false,
   agentsIntro: false,
+  welcomeBack: false,
   flashId: null,
   prompt: null,
   composerFocus: 0,
@@ -204,6 +208,8 @@ export function setTheme(theme: Theme) {
 }
 
 const set = useOffice.setState;
+// for poking at the UI in the console, like the game's window.__cw (set localStorage cw.debug)
+if (typeof window !== "undefined" && localStorage.getItem("cw.debug")) Object.assign(window, { __office: useOffice, __toast: (...a: Parameters<typeof toast>) => toast(...a) });
 const get = useOffice.getState;
 
 // ---------- panel ----------
@@ -325,10 +331,33 @@ export function toast(t: Omit<Toast, "id">, ms = 5000, log = true) {
   }
   if (get().me?.status === "focus") return;
   set((s) => ({ toasts: [...s.toasts.slice(-3), { ...t, id }] }));
-  setTimeout(() => dismissToast(id), ms);
+  toastTimers.set(id, { left: ms, at: Date.now(), handle: toastsPaused ? undefined : setTimeout(() => dismissToast(id), ms) });
 }
 export function dismissToast(id: number) {
+  const timer = toastTimers.get(id);
+  if (timer) clearTimeout(timer.handle);
+  toastTimers.delete(id);
   set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+}
+
+// Toasts wait while you're reading them (pointer over them, or focus in them)
+// and pick up their time again when you leave.
+const toastTimers = new Map<number, { left: number; at: number; handle?: ReturnType<typeof setTimeout> }>();
+let toastsPaused = false;
+export function pauseToasts(paused: boolean) {
+  if (paused === toastsPaused) return;
+  toastsPaused = paused;
+  const now = Date.now();
+  for (const [id, t] of toastTimers) {
+    if (paused) {
+      clearTimeout(t.handle);
+      t.left = Math.max(1000, t.left - (now - t.at));
+      t.handle = undefined;
+    } else {
+      t.at = now;
+      t.handle = setTimeout(() => dismissToast(id), t.left);
+    }
+  }
 }
 
 let lastLockedOut = { room: "", t: 0 };
@@ -358,7 +387,7 @@ function saveBlocked(blocked: Blocked[]) {
 export function blockPerson(p: { name: string; login?: string }) {
   if (blockedPerson(p)) return;
   saveBlocked([...get().blocked, { name: p.name, login: p.login || undefined }]);
-  toast({ title: `You blocked ${p.name}`, body: "You won't see their messages or hear them. Undo in Settings." }, 5000, false);
+  toast({ kind: "success", title: `You blocked ${p.name}`, body: "You won't see their messages or hear them. Undo in Settings." }, 5000, false);
 }
 export function unblockPerson(i: number) {
   saveBlocked(get().blocked.filter((_, j) => j !== i));
@@ -499,7 +528,7 @@ export const uiBridge = {
   },
   muted: (on: boolean, by: string) => {
     if (on) rtcHooks.micOff?.();
-    toast({ title: on ? `${by || "An admin"} muted you` : `${by || "An admin"} unmuted you`, body: on ? "You can listen, but not talk or chat for now." : undefined }, 6000);
+    toast({ kind: on ? "error" : "success", title: on ? `${by || "An admin"} muted you` : `${by || "An admin"} unmuted you`, body: on ? "You can listen, but not talk or chat for now." : undefined }, 6000);
   },
   chatDeleted: (channel: string, id: string) => {
     const key = channel === "office" ? "office" : "room";
@@ -530,7 +559,7 @@ export const uiBridge = {
     if (get().me?.status !== "focus") desktopNotify(`${name} is knocking`, "Open the office to let them in.");
   },
   admitted: (_room: string, by: string, roomName: string) => {
-    toast({ title: `${by} let you into ${roomName}`, body: "Walk in when you're ready." }, 5000);
+    toast({ kind: "success", title: `${by} let you into ${roomName}`, body: "Walk in when you're ready." }, 5000);
   },
   lockedBy: (name: string, on: boolean) => {
     toast({ title: on ? `${name} locked this room 🔒` : `${name} unlocked this room`, body: on ? "Others have to knock to come in." : undefined }, 3500, false);
@@ -600,7 +629,9 @@ function decideJoin() {
   const a = s.auth.account;
   if (a && a.name && a.look) {
     s.game.join(a.name, a.look);
-    afterFirstEnter(false);
+    // been here before on this browser: say hello; otherwise the first-visit steps
+    if (localStorage.getItem("cw.agentsIntro")) set({ welcomeBack: true });
+    else afterFirstEnter(false);
   } else set({ joinOpen: true });
 }
 

@@ -20,6 +20,7 @@ import { Toasts } from "./Toasts";
 import { JoinDialog } from "./JoinDialog";
 import { HelpDialog } from "./HelpDialog";
 import { AgentsIntro } from "./AgentsIntro";
+import { WelcomeBack, WelcomeCard } from "./Welcome";
 import { SettingsDialog } from "./SettingsDialog";
 import { CommandPalette } from "./CommandPalette";
 import { Button } from "./ui";
@@ -91,13 +92,10 @@ export function Office() {
 
   if (left)
     return (
-      <div className="grid h-dvh place-items-center bg-base p-6 text-center">
-        <div>
-          <div className="text-5xl">👋</div>
-          <h1 className="mt-4 text-[22px] font-bold tracking-tight">You left the office</h1>
-          <p className="mt-1.5 text-[14px] text-dim">Your desk stays yours while you&apos;re gone.</p>
-          <Button className="mt-6 h-11 px-6 text-[14px]" onClick={() => location.reload()}>Come back in</Button>
-        </div>
+      <div className="h-dvh overflow-y-auto">
+        <WelcomeCard full word="See you soon" title="You left the office" action={{ label: "Come back in", onClick: () => location.reload() }}>
+          Your desk stays yours while you&apos;re gone.
+        </WelcomeCard>
       </div>
     );
 
@@ -120,6 +118,7 @@ export function Office() {
       </main>
       <JoinDialog />
       <AgentsIntro />
+      <WelcomeBack />
       <HelpDialog />
       <SettingsDialog />
       <CommandPalette />

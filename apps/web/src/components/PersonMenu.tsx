@@ -32,7 +32,7 @@ export function PersonMenu({ p, onClose, className }: { p: Person; onClose: () =
   return (
     <div ref={ref} role="menu" className={clsx("absolute z-50 w-56 animate-pop rounded-2xl border border-line bg-raised p-1.5 shadow-2xl", className)}>
       <Item icon={<Footprints size={15} />} onClick={run(() => game?.follow(following ? null : p.id))}>{following ? "Stop following" : "Follow"}</Item>
-      <Item icon={<BellRing size={15} />} onClick={run(() => game?.summon(p.id) && toast({ title: `Asked ${p.name} to come over` }, 2500, false))}>Ask to come over</Item>
+      <Item icon={<BellRing size={15} />} onClick={run(() => game?.summon(p.id) && toast({ kind: "success", title: `Asked ${p.name} to come over` }, 2500, false))}>Ask to come over</Item>
       <Item icon={<Ban size={15} />} onClick={run(() => blockPerson(p))}>Block</Item>
       {admin && <div className="px-2.5 pt-2 pb-1 text-[11px] font-bold tracking-wider text-faint uppercase">Admin</div>}
       {admin && !p.muted && (
