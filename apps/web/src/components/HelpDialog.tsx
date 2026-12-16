@@ -32,6 +32,7 @@ const TIPS = [
   ["🎯", "Set your status to Focus to block calls from people walking by and mute pop-ups. Meeting rooms still connect."],
   ["💬", "In chat, type @ to mention someone, and hover a message to react."],
   ["✋", "In a meeting, raise your hand (H): everyone sees the order hands went up. Rooms have a timer in the pill above the bar."],
+  ["🤖", "Have AI agents on your computer? Agents (G) → Bring your AI agents gives you the one command that brings them in."],
   ["🚫", "Someone bothering you? Their ⋯ menu in People has Block: you stop seeing their messages and hearing them."],
 ];
 

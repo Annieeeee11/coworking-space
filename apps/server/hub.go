@@ -32,6 +32,7 @@ type Person struct {
 	Admin  bool    `json:"admin,omitempty"`
 	Muted  bool    `json:"muted,omitempty"` // by an admin: no chat, no mic
 	Hand   int64   `json:"hand,omitempty"`  // when they raised their hand (ms), 0 if down
+	Spot   bool    `json:"spot,omitempty"`  // spotlighted by an admin: the whole office hears them
 }
 
 // ChatMessage is one chat line. Office and room history live in memory only;
@@ -84,9 +85,11 @@ type client struct {
 	send      chan []byte
 	person    Person
 	joined    bool
-	account   Profile // set when the browser is signed in
-	admin     bool    // decided at join, see isAdmin
-	banKey    string  // what a removal applies to, see banKey
+	account   Profile       // set when the browser is signed in
+	admin     bool          // decided at join, see isAdmin
+	banKey    string        // what a removal applies to, see banKey
+	keyOK     bool          // joined with the host's or a connected teammate's key
+	req       *http.Request // the websocket request, to re-check members-only
 	closeConn func()
 }
 
@@ -101,27 +104,31 @@ func (c *client) deskKey(name string) string {
 
 // Hub fans events out to every open browser and tracks who is present.
 type Hub struct {
-	mu       sync.Mutex
-	clients  map[*client]bool
-	roster   func() []BotView
-	Mode     string // "live" or "demo", shown in the HUD
-	Policy   string
-	owners   func() []Owner
-	resolve  func(key string, ip net.IP) (Owner, bool)
-	repo     func() map[string]any
-	chat     []ChatMessage
-	roomChat map[string][]ChatMessage
-	store    *ChatStore                 // optional: saves chat across restarts
-	deskOf   map[string]int             // name -> desk, so people keep their desk across visits
-	ICE      []any                      // WebRTC ICE servers handed to browsers
-	profiles *Profiles                  // signed-in people's saved name and look
-	locks    map[string]map[string]bool // locked room -> person ids allowed in
-	Admins   map[string]bool            // GitHub logins (lowercase) who are admins
-	HostID   string                     // the office host's owner id: an admin too
-	bans     map[string]time.Time       // removed by an admin until
-	timers   map[string]RoomTimer       // room id -> its countdown
-	mapObjs  []MapObject                // things placed with the map editor
-	Auth     *Auth                      // optional: sign in with GitHub
+	mu          sync.Mutex
+	clients     map[*client]bool
+	roster      func() []BotView
+	Mode        string // "live" or "demo", shown in the HUD
+	Policy      string
+	owners      func() []Owner
+	resolve     func(key string, ip net.IP) (Owner, bool)
+	repo        func() map[string]any
+	chat        []ChatMessage
+	roomChat    map[string][]ChatMessage
+	store       *ChatStore                 // optional: saves chat across restarts
+	deskOf      map[string]int             // name -> desk, so people keep their desk across visits
+	ICE         []any                      // WebRTC ICE servers handed to browsers
+	profiles    *Profiles                  // signed-in people's saved name and look
+	locks       map[string]map[string]bool // locked room -> person ids allowed in
+	Admins      map[string]bool            // GitHub logins (lowercase) who are admins
+	HostID      string                     // the office host's owner id: an admin too
+	bans        map[string]time.Time       // removed by an admin until
+	timers      map[string]RoomTimer       // room id -> its countdown
+	mapObjs     []MapObject                // things placed with the map editor
+	membersOnly bool                       // see members.go
+	invite      string                     // the current invite code
+	members     map[string]bool            // GitHub logins (lowercase) who may come in
+	passSigner  *Auth                      // signs passes when there's no Auth
+	Auth        *Auth                      // optional: sign in with GitHub
 }
 
 // defaultICE is a public STUN server: enough for most home and office
@@ -155,7 +162,8 @@ func NewHub() *Hub {
 	return &Hub{clients: map[*client]bool{}, roster: func() []BotView { return nil }, Mode: "live", Policy: "owner",
 		owners: func() []Owner { return nil }, resolve: func(string, net.IP) (Owner, bool) { return Owner{}, false },
 		repo: func() map[string]any { return nil }, roomChat: map[string][]ChatMessage{}, deskOf: map[string]int{}, ICE: defaultICE, profiles: NewProfiles(), locks: map[string]map[string]bool{},
-		Admins: map[string]bool{}, bans: map[string]time.Time{}, timers: map[string]RoomTimer{}}
+		Admins: map[string]bool{}, bans: map[string]time.Time{}, timers: map[string]RoomTimer{},
+		invite: newInvite(), members: map[string]bool{}, passSigner: &Auth{key: []byte(newInvite())}}
 }
 
 // addChat stores an office or room message and returns it.
@@ -307,9 +315,15 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	c := &client{send: make(chan []byte, 128), person: Person{ID: newID(), Status: "active", Desk: -1}}
+	c := &client{send: make(chan []byte, 128), person: Person{ID: newID(), Status: "active", Desk: -1}, req: r}
 	if acct, ok := h.Auth.Account(r); ok {
 		c.account = acct
+	}
+	if !h.canEnter(r, c.account) { // members only, and nothing here shows they are one
+		conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		conn.WriteJSON(h.gatedMsg())
+		conn.Close()
+		return
 	}
 	c.banKey = banKey(c.account, r)
 	var once sync.Once
@@ -321,7 +335,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ip := remoteIP(r)
 	hello, _ := json.Marshal(map[string]any{"type": "hello", "self": c.person.ID, "mode": h.Mode, "policy": h.Policy,
 		"bots": h.roster(), "owners": h.owners(), "people": h.People(), "repo": h.repo(), "chat": h.ChatHistory(), "rooms": Rooms,
-		"world": World, "desks": Desks, "ice": h.ICE, "locks": h.Locks(), "map": h.MapObjects()})
+		"world": World, "desks": Desks, "ice": h.ICE, "locks": h.Locks(), "map": h.MapObjects(), "membersOnly": h.isMembersOnly()})
 	c.send <- hello
 
 	done := make(chan struct{})
@@ -570,6 +584,19 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		case "mod":
 			h.moderate(c, &msg)
 
+		case "access": // admins: members only, invite link, member list
+			h.mu.Lock()
+			admin := c.admin
+			h.mu.Unlock()
+			if admin {
+				h.setAccess(c, &msg)
+			}
+
+		case "spotlight": // end your own spotlight
+			if !msg.On {
+				h.setSpot(c, c, false)
+			}
+
 		case "hand": // raise or lower your hand
 			h.raiseHand(c, msg.On)
 
@@ -611,6 +638,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			c.admin, c.person.Admin = admin, admin
+			c.keyOK = c.keyOK || h.knownKey(msg.Key)
 			if !c.joined || c.person.Name != name {
 				c.person.Desk = h.assignDesk(c, c.deskKey(name))
 			}
@@ -635,6 +663,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				you["owner"] = o
 			}
 			h.sendTo(c, you)
+			if admin {
+				h.sendTo(c, h.accessMsg())
+			}
 			enterRoom(x, y)
 		}
 	}

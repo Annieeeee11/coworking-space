@@ -22,6 +22,7 @@ import { HelpDialog } from "./HelpDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import { CommandPalette } from "./CommandPalette";
 import { Button } from "./ui";
+import { Gate } from "./Gate";
 
 const typing = () => {
   const a = document.activeElement as HTMLElement | null;
@@ -70,9 +71,11 @@ export function Office() {
   }, [left]);
 
   const kicked = useOffice((s) => s.kicked);
+  const gated = useOffice((s) => s.gated);
   useEffect(() => {
-    if (kicked) stopRTC();
-  }, [kicked]);
+    if (kicked || gated) stopRTC();
+  }, [kicked, gated]);
+  if (gated) return <Gate signIn={gated.signIn} badInvite={gated.badInvite} />;
   if (kicked)
     return (
       <div className="grid h-dvh place-items-center bg-base p-6 text-center">

@@ -1,0 +1,75 @@
+# Ready-made downloads: push a version tag (git tag v0.1.0 && git push origin v0.1.0),
+# or run this by hand from the Actions tab with a tag name. It tests, builds the web
+# app into the Go server, cross-compiles one binary per platform and attaches them to
+# a GitHub Release. The in-app "Bring your AI agents" guide downloads from
+# releases/latest, so teammates don't need Git, Go, Node or pnpm.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release, e.g. v0.1.0 (created on this commit if it doesn't exist)"
+        required: true
+
+permissions:
+  contents: write # create the release and upload its files
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/server/go.mod
+          cache-dependency-path: apps/server/go.sum
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the web app into the server
+        run: pnpm --filter web build && node scripts/copy-web.mjs
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build the binaries
+        working-directory: apps/server
+        run: |
+          mkdir -p ../../dist
+          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do
+            os="${target%/*}" arch="${target#*/}" ext=""
+            if [ "$os" = windows ]; then ext=".exe"; fi
+            echo "building $os/$arch"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
+              go build -trimpath -ldflags="-s -w" -o "../../dist/coworking-space-$os-$arch$ext" .
+          done
+          cd ../../dist && sha256sum coworking-space-* > checksums.txt && cat checksums.txt
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "tag must look like v0.1.0, got: $TAG"; exit 1 ;; esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes --target "$GITHUB_SHA"
+          fi

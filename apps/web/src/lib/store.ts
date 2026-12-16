@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import type { Agent, ChatMessage, Game, Look, Me, Owner, Person, Locks, Reactions, Room, Status, Visitor, Voice } from "./types";
+import type { Access, Agent, ChatMessage, Game, Look, Me, Owner, Person, Locks, Reactions, Room, Status, Visitor, Voice } from "./types";
 import { mentions } from "./chat";
 import { desktopNotify, notifyOn } from "./notify";
 
@@ -97,7 +97,10 @@ interface State {
   locks: Locks;
   following: { id: string; name: string } | null;
   admin: boolean; // I'm an admin of this office
-  mine: { hand: number; muted: boolean }; // what the server says about me
+  mine: { hand: number; muted: boolean; spot: boolean }; // what the server says about me
+  gated: { signIn: boolean; badInvite: boolean } | null; // members only, and we're not let in
+  access: Access | null; // admins: who may come in
+  membersOnly: boolean; // only members may come in
   timer: { end: number; by: string } | null; // my room's countdown
   announcement: { name: string; text: string; id: number } | null;
   kicked: { by: string; minutes: number } | null;
@@ -174,13 +177,16 @@ export const useOffice = create<State>(() => ({
   activity: [],
   activityUnread: 0,
   left: false,
-  voice: { onStage: false, spotlight: [], blocked: [] },
+  voice: { onStage: false, spotlight: [], blocked: [], audience: [] },
   notify: false,
   auth: { loaded: false, enabled: false, account: null },
   locks: {},
   following: null,
   admin: false,
-  mine: { hand: 0, muted: false },
+  mine: { hand: 0, muted: false, spot: false },
+  gated: null,
+  access: null,
+  membersOnly: false,
   timer: null,
   announcement: null,
   kicked: null,
@@ -476,7 +482,15 @@ export const uiBridge = {
   setLocks: (locks: Locks) => set({ locks }),
   // ---- admins and moderation
   setAdmin: (admin: boolean) => set((s) => ({ admin, editor: admin ? s.editor : { ...s.editor, open: false } })),
-  setMine: (m: { hand: number; muted: boolean }) => set({ mine: { hand: m.hand, muted: m.muted } }),
+  setMine: (m: { hand: number; muted: boolean; spot: boolean }) => set({ mine: { hand: m.hand, muted: m.muted, spot: m.spot } }),
+  gated: (signIn: boolean, badInvite: boolean) => {
+    rtcHooks.micOff?.();
+    set({ gated: { signIn, badInvite } });
+  },
+  setAccess: (access: Access) => set({ access, membersOnly: access.membersOnly }),
+  setMembersOnly: (membersOnly: boolean) => set({ membersOnly }),
+  spotlit: (on: boolean, by: string) =>
+    toast({ title: on ? `${by || "An admin"} spotlighted you` : `${by || "An admin"} ended your spotlight`, body: on ? "Everyone in the office hears you now. Turn your mic on to speak." : undefined }, 7000),
   kicked: (by: string, minutes: number) => {
     rtcHooks.micOff?.();
     set({ kicked: { by, minutes } });

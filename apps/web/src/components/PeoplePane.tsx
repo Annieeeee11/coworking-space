@@ -156,11 +156,21 @@ function PersonRow({ p, roomLabel }: { p: Person & { self?: boolean }; roomLabel
 function Invite() {
   const [copied, setCopied] = useState(false);
   // read after hydration: the static HTML has no URL to render
-  const url = useSyncExternalStore(noop, () => window.location.origin + window.location.pathname, () => "");
+  const base = useSyncExternalStore(noop, () => window.location.origin + window.location.pathname, () => "");
+  const membersOnly = useOffice((s) => s.membersOnly);
+  const invite = useOffice((s) => s.access?.invite);
+  const url = membersOnly && invite ? `${base}?invite=${invite}` : base;
+  if (membersOnly && !invite)
+    return (
+      <div className="mt-4 rounded-xl border border-dashed border-line p-3">
+        <div className="text-[13px] font-semibold">Invite people</div>
+        <p className="mt-0.5 text-[12px] text-dim">This office is members only. Ask an admin for an invite link.</p>
+      </div>
+    );
   return (
     <div className="mt-4 rounded-xl border border-dashed border-line p-3">
       <div className="text-[13px] font-semibold">Invite people</div>
-      <p className="mt-0.5 text-[12px] text-dim">Anyone with this link can walk in and chat.</p>
+      <p className="mt-0.5 text-[12px] text-dim">{membersOnly ? "Members only: this invite link lets people in. Make a new one in Settings to turn it off." : "Anyone with this link can walk in and chat."}</p>
       <div className="mt-2 flex gap-1.5">
         <code className="min-w-0 flex-1 truncate rounded-lg bg-base px-2 py-1.5 text-[12px] text-dim">{url}</code>
         <Button

@@ -6,6 +6,7 @@ import { ExternalLink, Search } from "lucide-react";
 import { useOffice } from "@/lib/store";
 import type { Agent } from "@/lib/types";
 import { Avatar, Pill, SectionTitle, agentState } from "./ui";
+import { BringAgents } from "./BringAgents";
 
 const ORDER: Record<string, number> = { wait: 0, blocked: 1, work: 2, idle: 3, sleep: 4 };
 
@@ -15,6 +16,7 @@ export function AgentsPane() {
   const owners = useOffice((s) => s.owners);
   const myOwner = useOffice((s) => s.myOwner);
   const visitors = useOffice((s) => s.visitors);
+  const myName = useOffice((s) => s.me?.name ?? "");
   const [ownerFilter, setOwnerFilter] = useState<string | null>(null);
 
   const needle = q.trim().toLowerCase();
@@ -56,6 +58,8 @@ export function AgentsPane() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        {/* until your own agents are here: how to bring them */}
+        {!agents.some((a) => myOwner && a.ownerId === myOwner.id) && <BringAgents name={myName} defaultOpen={agents.length === 0} className="mt-3" />}
         {groups.map((g) => (
           <div key={g.title}>
             <SectionTitle right={<span className="text-[11px] text-faint tabular-nums">{g.items.length}</span>}>{g.title}</SectionTitle>
@@ -68,7 +72,7 @@ export function AgentsPane() {
         ))}
         {list.length === 0 && (
           <div className="px-4 py-12 text-center text-[13px] text-dim">
-            {agents.length === 0 ? "No agents running right now. Start a session in agent-orchestrator and it walks in." : "No agents match."}
+            {agents.length === 0 ? "No agents here yet. Bring yours with the steps above." : "No agents match."}
           </div>
         )}
 

@@ -30,7 +30,7 @@ test('a call already going lasts a little further', () => {
 });
 
 test('focus blocks open-office calls both ways, and says who', () => {
-  assert.deepEqual(hearing(me({ status: 'focus' }), [p('ben', 110, 100)], null), { ids: [], gains: {}, blocked: ['ben'], spotlight: [], onStage: false });
+  assert.deepEqual(hearing(me({ status: 'focus' }), [p('ben', 110, 100)], null), { ids: [], gains: {}, blocked: ['ben'], spotlight: [], audience: [], onStage: false });
   const h = hearing(me(), [p('ben', 110, 100, { status: 'focus' }), p('cara', 112, 100)], null);
   assert.deepEqual(h.ids, ['cara']);
   assert.deepEqual(h.blocked, ['ben']);
@@ -63,4 +63,23 @@ test('town hall: the stage reaches the whole room, the audience fades', () => {
   assert.deepEqual(h.spotlight, ['speaker']);
   assert.equal(h.onStage, false);
   assert.equal(hearing(me({ ...th, x: 140, y: 330 }), [], townhall).onStage, true);
+});
+
+test('a spotlighted person is heard everywhere; they hear the office at volume 0', () => {
+  const star = { id: 'star', x: 900, y: 900, room: 'town', status: 'active', spot: true };
+  const far = { id: 'far', x: 600, y: 600, room: '', status: 'focus' };
+  // me in another room, in Focus: I still hear the spotlight, at full volume
+  const h = hearing({ x: 40, y: 150, room: 'huddle', status: 'focus' }, [star, far], null);
+  assert.deepEqual(h.ids, ['star']);
+  assert.equal(h.gains.star, 1);
+  assert.deepEqual(h.spotlight, ['star']);
+  assert.deepEqual(h.audience, []);
+  // the spotlighted person connects to everyone, but at volume 0 unless nearby anyway
+  const near = { id: 'near', x: 905, y: 900, room: 'town', status: 'active' };
+  const s = hearing({ x: 900, y: 900, room: 'town', status: 'active', spot: true }, [near, far], null);
+  assert.deepEqual(s.ids, ['far', 'near']);
+  assert.equal(s.gains.far, 0);
+  assert.equal(s.gains.near, 1);
+  assert.deepEqual(s.audience, ['far']);
+  assert.deepEqual(s.blocked, []);
 });

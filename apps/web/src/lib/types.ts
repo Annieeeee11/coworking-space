@@ -22,6 +22,7 @@ export interface Person {
   hand?: number; // when they raised their hand (ms), 0 if down
   muted?: boolean; // by an admin
   admin?: boolean;
+  spot?: boolean; // spotlighted: the whole office hears them
   place?: string;
 }
 
@@ -132,7 +133,11 @@ export interface UI {
   summoned(from: string, name: string): void;
   setFollowing(id: string | null, name: string): void;
   setAdmin(admin: boolean): void;
-  setMine(m: { hand: number; muted: boolean; admin: boolean }): void;
+  setMine(m: { hand: number; muted: boolean; admin: boolean; spot: boolean }): void;
+  gated(signIn: boolean, badInvite: boolean): void;
+  setAccess(a: Access): void;
+  setMembersOnly(on: boolean): void;
+  spotlit(on: boolean, by: string): void;
   kicked(by: string, minutes: number): void;
   muted(on: boolean, by: string): void;
   chatDeleted(channel: string, id: string): void;
@@ -158,6 +163,15 @@ export interface Voice {
   onStage: boolean; // you're on a stage: everyone in the room hears you
   spotlight: string[]; // people on the stage of your room
   blocked: string[]; // people close by you can't hear because one of you is in Focus
+  audience?: string[]; // you're spotlighted: they hear you, you don't hear them
+}
+
+/** Who may come in (admins only see this). */
+export interface Access {
+  membersOnly: boolean;
+  invite: string;
+  members: string[]; // GitHub logins
+  signIn: boolean; // GitHub sign-in is set up
 }
 
 export interface Game {
@@ -196,7 +210,9 @@ export interface Game {
   admit(id: string): boolean;
   locks(): Locks;
   setStick(x: number, y: number): void; // joystick, each axis -1..1
-  mod(action: "kick" | "mute" | "unmute" | "lowerHand" | "delete" | "announce" | "unlock", fields?: Record<string, string>): boolean;
+  mod(action: "kick" | "mute" | "unmute" | "lowerHand" | "delete" | "announce" | "unlock" | "spotlight" | "unspotlight", fields?: Record<string, string>): boolean;
+  access(action: "membersOnly" | "newInvite" | "addMember" | "removeMember", fields?: Record<string, string | boolean>): boolean;
+  endSpotlight(): boolean;
   isAdmin(): boolean;
   raiseHand(on: boolean): boolean;
   startTimer(seconds: number): boolean; // 0 stops it

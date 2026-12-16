@@ -40,7 +40,9 @@ export function useTiles(): TileInfo[] {
   if (!me) return [];
 
   const lit = new Set(voice.spotlight);
+  const audience = new Set(voice.audience ?? []); // you're spotlighted: the office listens, but isn't on your screen
   const near = nearby
+    .filter((id) => !audience.has(id))
     .map((id) => people.find((p) => p.id === id))
     .filter((p) => !!p)
     .sort((a, b) => Number(lit.has(b.id)) - Number(lit.has(a.id))); // whoever is on stage comes first

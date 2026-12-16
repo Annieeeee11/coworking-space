@@ -2,12 +2,13 @@
 
 import clsx from "clsx";
 import { useEffect, useRef } from "react";
-import { Ban, BellRing, Footprints, Hand, LogOut, Mic, MicOff } from "lucide-react";
+import { Ban, BellRing, Footprints, Hand, LogOut, Megaphone, Mic, MicOff } from "lucide-react";
 import { blockPerson, toast, useOffice } from "@/lib/store";
 import type { Person } from "@/lib/types";
 
 // More things to do with someone: follow, ask over, block; and for admins,
-// mute, lower their hand, or remove them for a while.
+// spotlight them to the whole office, mute, lower their hand, or remove them
+// for a while.
 export function PersonMenu({ p, onClose, className }: { p: Person; onClose: () => void; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const game = useOffice((s) => s.game);
@@ -33,9 +34,14 @@ export function PersonMenu({ p, onClose, className }: { p: Person; onClose: () =
       <Item icon={<Footprints size={15} />} onClick={run(() => game?.follow(following ? null : p.id))}>{following ? "Stop following" : "Follow"}</Item>
       <Item icon={<BellRing size={15} />} onClick={run(() => game?.summon(p.id) && toast({ title: `Asked ${p.name} to come over` }, 2500, false))}>Ask to come over</Item>
       <Item icon={<Ban size={15} />} onClick={run(() => blockPerson(p))}>Block</Item>
+      {admin && <div className="px-2.5 pt-2 pb-1 text-[11px] font-bold tracking-wider text-faint uppercase">Admin</div>}
+      {admin && !p.muted && (
+        <Item icon={<Megaphone size={15} />} onClick={run(() => game?.mod(p.spot ? "unspotlight" : "spotlight", { to: p.id }))}>
+          {p.spot ? "End spotlight" : "Spotlight to everyone"}
+        </Item>
+      )}
       {canModerate && (
         <>
-          <div className="px-2.5 pt-2 pb-1 text-[11px] font-bold tracking-wider text-faint uppercase">Admin</div>
           {p.muted ? (
             <Item icon={<Mic size={15} />} onClick={run(() => game?.mod("unmute", { to: p.id }))}>Unmute</Item>
           ) : (

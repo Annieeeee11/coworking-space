@@ -63,3 +63,36 @@ func (h *Hub) timerFor(room string) *RoomTimer {
 	}
 	return &t
 }
+
+// spotMax is how many people can be spotlighted at once.
+const spotMax = 3
+
+// setSpot spotlights target for the whole office, or ends it. Admins do both;
+// anyone can end their own.
+func (h *Hub) setSpot(by, target *client, on bool) {
+	h.mu.Lock()
+	if !target.joined || (on && (!by.admin || target.person.Muted)) || (!on && !by.admin && by != target) || target.person.Spot == on {
+		h.mu.Unlock()
+		return
+	}
+	if on {
+		n := 0
+		for c := range h.clients {
+			if c.joined && c.person.Spot {
+				n++
+			}
+		}
+		if n >= spotMax {
+			h.mu.Unlock()
+			h.sendTo(by, map[string]any{"type": "modNote", "text": "Up to 3 people can be spotlighted at once"})
+			return
+		}
+	}
+	target.person.Spot = on
+	name := by.person.Name
+	h.mu.Unlock()
+	if by != target {
+		h.sendTo(target, map[string]any{"type": "spotlit", "on": on, "by": name})
+	}
+	h.Broadcast(map[string]any{"type": "people", "people": h.People()})
+}

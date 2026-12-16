@@ -202,14 +202,15 @@ func main() {
 	mux.Handle("/", frontend())
 	mux.HandleFunc("/ws", hub.ServeWS)
 	mux.HandleFunc("/reporter", office.ServeReporter)
-	mux.HandleFunc("/api/bots", func(rw http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/bots", hub.Gate(func(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, 200, map[string]any{"bots": office.Views(), "owners": office.Owners(), "people": hub.People()})
-	})
+	}))
 	mux.Handle("/avatars/", &AvatarHandler{Dir: filepath.Join(*data, "avatars")})
-	mux.Handle("/api/prompt", &PromptHandler{Office: office, Hub: hub, AllowAny: *allowAny || *public, WakeLog: "wakes.jsonl"})
+	mux.Handle("/api/prompt", hub.Gate((&PromptHandler{Office: office, Hub: hub, AllowAny: *allowAny || *public, WakeLog: "wakes.jsonl"}).ServeHTTP))
 	api := &API{Hub: hub, Office: office, AllowAny: *allowAny || *public}
-	mux.HandleFunc("/api/people", api.People)
-	mux.HandleFunc("/api/chat", api.Chat)
+	mux.HandleFunc("/api/people", hub.Gate(api.People))
+	mux.HandleFunc("/api/chat", hub.Gate(api.Chat))
+	mux.HandleFunc("/api/enter", hub.Enter)
 	hub.Auth.Routes(mux)
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte("ok")) })
 

@@ -448,6 +448,9 @@ func (s *mcpServer) do(ctx context.Context, method, path string, body, out any) 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if s.Key != "" { // lets a members-only office answer its own people's tools
+		req.Header.Set("X-Office-Key", s.Key)
+	}
 	client := s.Client
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}

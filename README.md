@@ -80,6 +80,16 @@ A pnpm monorepo:
   for 10 minutes (by account when signed in, else by address); hover a message to remove
   it for everyone; post an announcement from Settings (a banner for everyone); unlock any
   room; lower hands.
+- **Spotlight** (admins): from a person's ⋯ menu (or Settings → Spotlight me), make
+  someone heard by the whole office, in every room, at full volume, Focus or not. A
+  banner says who. They don't hear everyone back. Up to 3 at once; they can end it.
+- **Members only** (admins, Settings → Who can come in): turn it on and only admins,
+  members (GitHub logins), teammates whose agents are connected, and people who open the
+  invite link get in. Everyone else sees a locked door; the websocket and `/api/*`
+  answer nothing. "New link" turns every old invite off. Someone signed in who uses the
+  invite becomes a member for good. Saved in `office_settings` and `office_members`.
+- **Bringing agents in:** the welcome screen and the Agents panel (G) show "Bring your
+  AI agents": the exact `--join` command for this office, with a copy button.
 - **Map editor** (admins): the pencil in the left rail. Pick a plant, couch, table, rug,
   lamp, bookshelf, whiteboard, sign and more, click the floor to place it, drag to move,
   arrow keys nudge, Delete removes, signs take a short text. Everyone sees changes live;
@@ -263,9 +273,17 @@ browser ──https──▶ office on Render ◀──wss── reporter on you
 
 **3. Your Mac (your agents)**
 
+Download the app (one file, no Git, Go or Node needed). Pick yours: `darwin-arm64`
+(Apple chip), `darwin-amd64` (Intel Mac), `linux-amd64`, `linux-arm64`, or
+`windows-amd64.exe`:
+
 ```bash
-pnpm install && pnpm build
+curl -fLo coworking-space https://github.com/Annieeeee11/coworking-space/releases/latest/download/coworking-space-darwin-arm64
+chmod +x coworking-space
 ```
+
+Or build it yourself: `pnpm install && pnpm build`. The office's welcome screen and
+Agents panel (G) show these steps too, with your office's address already filled in.
 
 ```bash
 ./coworking-space --join https://coworking-space-xxxx.onrender.com --join-token <JOIN_TOKEN> --name vaanya
@@ -274,6 +292,17 @@ pnpm install && pnpm build
 It prints your personal link (`…/?key=…`). Open it once in your browser: that's what
 lets you message your own agents. Treat it like a password. Teammates run the same
 command with their own `--name`; give them the join token privately.
+
+**Publishing the downloads.** Push a version tag and GitHub Actions
+(`.github/workflows/release.yml`) tests, builds all five binaries and attaches them to a
+release; you can also run it by hand from the Actions tab.
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Download with `curl` as above: a binary saved from a browser is unsigned, so macOS
+blocks it until you run `xattr -d com.apple.quarantine coworking-space`.
 
 Notes: Render's free plan sleeps after about 15 minutes without visitors, and the first
 visit after that takes up to a minute. The office runs in **public mode** there

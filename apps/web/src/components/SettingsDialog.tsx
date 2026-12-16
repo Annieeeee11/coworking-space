@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { useEffect, useState } from "react";
-import { Megaphone, Moon, PencilRuler, Sun, Unlock, X } from "lucide-react";
+import { Check, Copy, Megaphone, Moon, PencilRuler, RefreshCw, Sun, Unlock, X } from "lucide-react";
 import { openEditor, setTheme, unblockPerson, useOffice, type Theme } from "@/lib/store";
 import { devices, listDevices, pickDevice } from "@/lib/rtc";
 import { notifySupported, setNotify } from "@/lib/notify";
@@ -80,8 +80,87 @@ function Settings() {
 
         <BlockedSection />
         <AdminSection close={close} />
+        <AccessSection />
       </div>
     </div>
+  );
+}
+
+// only admins see this: open office or members only, the invite link, members
+function AccessSection() {
+  const admin = useOffice((s) => s.admin);
+  const access = useOffice((s) => s.access);
+  const game = useOffice((s) => s.game);
+  const [login, setLogin] = useState("");
+  const [copied, setCopied] = useState(false);
+  if (!admin || !access) return null;
+  const link = `${window.location.origin}/?invite=${access.invite}`;
+  return (
+    <Section title="Who can come in">
+      <Toggle label="Members only" on={access.membersOnly} onChange={(v) => game?.access("membersOnly", { on: v })} />
+      <p className="text-[12px] text-faint">
+        {access.membersOnly
+          ? "Only admins, members and people with the invite link get in. Teammates whose agents are connected get in with their personal link."
+          : "Anyone with the office link can walk in. Turn this on to keep the office to your team."}
+      </p>
+      <div className="rounded-xl bg-raised p-3">
+        <div className="text-[13px] font-semibold">Invite link</div>
+        <p className="mt-0.5 text-[12px] text-dim">Whoever opens it gets in. Signed in with GitHub, they become a member for good.</p>
+        <div className="mt-2 flex gap-1.5">
+          <code className="min-w-0 flex-1 truncate rounded-lg bg-base px-2 py-1.5 text-[12px] text-dim">{link}</code>
+          <button
+            onClick={() => {
+              navigator.clipboard?.writeText(link);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+            className="flex h-8 items-center gap-1 rounded-lg bg-hover px-2.5 text-[12px] font-semibold hover:bg-line"
+          >
+            {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+        <button onClick={() => game?.access("newInvite")} className="mt-2 flex items-center gap-1.5 text-[12px] font-semibold text-dim hover:text-fg">
+          <RefreshCw size={12} /> New link (the old one stops working)
+        </button>
+      </div>
+      <div className="rounded-xl bg-raised p-3">
+        <div className="text-[13px] font-semibold">Members</div>
+        {access.signIn ? (
+          <>
+            <form
+              className="mt-2 flex gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (login.trim() && game?.access("addMember", { text: login.trim() })) setLogin("");
+              }}
+            >
+              <input
+                value={login}
+                onChange={(e) => setLogin(e.target.value)}
+                placeholder="GitHub login"
+                maxLength={40}
+                className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-base px-2 text-[13px] outline-none placeholder:text-faint focus:border-accent/60"
+              />
+              <button disabled={!login.trim()} className="h-8 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white hover:bg-accent-strong disabled:opacity-40">Add</button>
+            </form>
+            {access.members.length === 0 ? (
+              <p className="mt-2 text-[12px] text-faint">No members yet. People who come in with the invite link while signed in are added here.</p>
+            ) : (
+              <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+                {access.members.map((m) => (
+                  <li key={m} className="flex items-center justify-between rounded-lg px-2 py-1 text-[13px] hover:bg-hover">
+                    @{m}
+                    <button onClick={() => game?.access("removeMember", { text: m })} className="text-[12px] font-semibold text-dim hover:text-danger">Remove</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : (
+          <p className="mt-0.5 text-[12px] text-dim">Members are GitHub accounts, so this needs GitHub sign-in set up (see the README). Until then, the invite link is how people get in.</p>
+        )}
+      </div>
+    </Section>
   );
 }
 
@@ -158,6 +237,8 @@ function AdminSection({ close }: { close: () => void }) {
   const game = useOffice((s) => s.game);
   const locks = useOffice((s) => s.locks);
   const rooms = useOffice((s) => s.rooms);
+  const meId = useOffice((s) => s.me?.id);
+  const spot = useOffice((s) => s.mine.spot);
   const [text, setText] = useState("");
   if (!admin) return null;
   const locked = rooms.filter((r) => locks[r.id]);
@@ -185,6 +266,12 @@ function AdminSection({ close }: { close: () => void }) {
       <button onClick={() => { close(); openEditor(true); }} className="flex w-full items-center gap-2.5 rounded-xl bg-raised px-3 py-2.5 text-left text-[13.5px] font-medium hover:bg-hover">
         <PencilRuler size={16} className="text-dim" /> Edit the map
       </button>
+      <button
+        onClick={() => meId && (spot ? game?.endSpotlight() : game?.mod("spotlight", { to: meId }))}
+        className="flex w-full items-center gap-2.5 rounded-xl bg-raised px-3 py-2.5 text-left text-[13.5px] font-medium hover:bg-hover"
+      >
+        <Megaphone size={16} className="text-dim" /> {spot ? "End my spotlight" : "Spotlight me: the whole office hears me"}
+      </button>
       {locked.map((r) => (
         <div key={r.id} className="flex items-center justify-between rounded-xl bg-raised px-3 py-2 text-[13.5px]">
           🔒 {r.name} is locked
@@ -194,7 +281,7 @@ function AdminSection({ close }: { close: () => void }) {
         </div>
       ))}
       <p className="text-[12px] text-faint">
-        People&apos;s ⋯ menu has Mute and Remove; hover a chat message to remove it. Admins are the office host and GitHub logins in the ADMINS setting.
+        People&apos;s ⋯ menu has Spotlight, Mute and Remove; hover a chat message to remove it. Admins are the office host and GitHub logins in the ADMINS setting.
       </p>
     </Section>
   );

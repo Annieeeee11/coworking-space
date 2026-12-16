@@ -863,6 +863,12 @@ if (params.get('key')) {
   history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
 }
 const myKey = () => localStorage.getItem('cw.key') || '';
+// An invite link (?invite=…) lets this browser into a members-only office.
+if (params.get('invite')) {
+  localStorage.setItem('cw.invite', params.get('invite'));
+  const q = new URLSearchParams(location.search); q.delete('invite');
+  history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
+}
 const particles = [];
 
 function makeMover(x, y, speed) { return { x, y, path: [], final: null, arrived: true, dir: 'down', walkT: 0, speed }; }
@@ -1064,13 +1070,13 @@ function reconcilePeople(list) {
     if (p.id === selfId) continue;
     seen.add(p.id);
     const cur = people.get(p.id);
-    if (!cur) { people.set(p.id, Object.assign(newPerson(p), { login: p.login || '', hand: p.hand || 0, muted: !!p.muted, admin: !!p.admin })); }
-    else { cur.login = p.login || ''; cur.hand = p.hand || 0; cur.muted = !!p.muted; cur.admin = !!p.admin; cur.name = p.name; cur.look = lookOf(p.look); cur.status = p.status || 'active'; cur.room = p.room || ''; cur.desk = p.desk ?? -1; cur.mic = !!p.mic; cur.cam = !!p.cam; cur.screen = !!p.screen; }
+    if (!cur) { people.set(p.id, Object.assign(newPerson(p), { login: p.login || '', hand: p.hand || 0, muted: !!p.muted, admin: !!p.admin, spot: !!p.spot })); }
+    else { cur.login = p.login || ''; cur.hand = p.hand || 0; cur.muted = !!p.muted; cur.admin = !!p.admin; cur.spot = !!p.spot; cur.name = p.name; cur.look = lookOf(p.look); cur.status = p.status || 'active'; cur.room = p.room || ''; cur.desk = p.desk ?? -1; cur.mic = !!p.mic; cur.cam = !!p.cam; cur.screen = !!p.screen; }
   }
   for (const id of [...people.keys()]) if (!seen.has(id)) people.delete(id);
   const mine = list.find((p) => p.id === selfId);
   myLogin = (mine && mine.login) || '';
-  if (mine) { myHand = mine.hand || 0; const k = [myHand, !!mine.muted, !!mine.admin].join(); if (k !== lastMineKey) { lastMineKey = k; ui.setMine && ui.setMine({ hand: myHand, muted: !!mine.muted, admin: !!mine.admin }); } }
+  if (mine) { myHand = mine.hand || 0; mySpot = !!mine.spot; const k = [myHand, !!mine.muted, !!mine.admin, mySpot].join(); if (k !== lastMineKey) { lastMineKey = k; ui.setMine && ui.setMine({ hand: myHand, muted: !!mine.muted, admin: !!mine.admin, spot: mySpot }); } }
   const logins = new Set(list.filter((p) => p.login).map((p) => p.login.toLowerCase()));
   if ([...logins].join() !== [...presentLogins].join()) { presentLogins = logins; if (lastRepo) setRepo(lastRepo); }
   if (mine) {
@@ -1117,7 +1123,7 @@ let blockList = [];
 const lower = (s) => (s || '').toLowerCase();
 function isBlocked2(p) { return blockList.some((b) => (b.login && p.login ? lower(b.login) === lower(p.login) : lower(b.name) === lower(p.name))); }
 function isBlockedName(name) { return blockList.some((b) => lower(b.name) === lower(name)); }
-let amAdmin = false, myHand = 0, lastMineKey = '';
+let amAdmin = false, myHand = 0, mySpot = false, lastMineKey = '';
 
 // ---------- following someone ----------
 let followId = null, followRepathAt = 0;
@@ -1213,6 +1219,25 @@ function connect() {
   ws.onopen = () => { retry = 500; ui.setConnected(true); if (me) sendJoin(); };
   ws.onclose = () => { ui.setConnected(false); if (!stopped) setTimeout(connect, retry); retry = Math.min(retry * 2, 8000); };
 }
+// A members-only office says "gated" instead of hello. Try the invite link or
+// personal link this browser has once (that sets a pass cookie), else show the door.
+let triedEnter = false;
+async function gated(msg) {
+  if (ws) { ws.onclose = null; ws.close(); }
+  const invite = localStorage.getItem('cw.invite') || '', key = myKey();
+  let badInvite = false;
+  if (!triedEnter && (invite || key)) {
+    triedEnter = true;
+    try {
+      const r = await fetch((backend || '') + '/api/enter', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ invite, key }) });
+      if (r.ok) { connect(); return; }
+      if (invite) { localStorage.removeItem('cw.invite'); badInvite = true; } // an old link: don't keep trying it
+    } catch { /* offline: show the door, Try again reloads */ }
+  }
+  stopped = true;
+  ui.setConnected(false);
+  ui.gated && ui.gated(!!msg.signIn, badInvite);
+}
 let wantDesk = true; // the first join of this page starts you at your desk
 function sendJoin() { if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'join', name: me.name, look: me.lookName, x: me.x, y: me.y, key: myKey(), status: myStatus, desk: wantDesk })); }
 
@@ -1221,6 +1246,8 @@ function handle(msg) {
   const now = performance.now();
   switch (msg.type) {
     case 'hello':
+      triedEnter = false;
+      ui.setMembersOnly && ui.setMembersOnly(!!msg.membersOnly);
       selfId = msg.self; mode = msg.mode || 'live'; policy = msg.policy || 'owner';
       applyRooms(msg.rooms);
       applyLocks(msg.locks);
@@ -1259,6 +1286,10 @@ function handle(msg) {
     case 'chatDeleted': ui.chatDeleted && ui.chatDeleted(msg.channel, msg.id); break;
     case 'announce': if (!isBlockedName(msg.name)) ui.announce && ui.announce(msg.name || '', msg.text || ''); break;
     case 'modNote': ui.modNote && ui.modNote(msg.text || ''); break;
+    case 'gated': gated(msg); break;
+    case 'membersOnly': ui.setMembersOnly && ui.setMembersOnly(!!msg.on); break;
+    case 'access': ui.setAccess && ui.setAccess({ membersOnly: !!msg.membersOnly, invite: msg.invite || '', members: msg.members || [], signIn: !!msg.signIn }); break;
+    case 'spotlit': ui.spotlit && ui.spotlit(!!msg.on, msg.by || ''); break;
     case 'knock': ui.knock && ui.knock(msg.from, msg.name, msg.room); break;
     case 'admitted': ui.admitted && ui.admitted(msg.room, msg.name, (roomById(msg.room) || {}).name || 'the room'); break;
     case 'lockedBy': ui.lockedBy && ui.lockedBy(msg.name, msg.on); break;
@@ -1493,7 +1524,7 @@ function fullURL(look) { const c = mk(16, 20); c.getContext('2d').drawImage(spri
 function publishMe() { ui.setMe(me ? { id: selfId, name: me.name, lookName: me.lookName, avatar: headURL(me.look), status: myStatus, room: myRoom } : null); }
 let lastPeopleKey = '';
 function publishPeople() {
-  const list = [...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: headURL(p.look), status: p.status || 'active', room: p.room || '', mic: !!p.mic, cam: !!p.cam, screen: !!p.screen, login: p.login || '', hand: p.hand || 0, muted: !!p.muted, admin: !!p.admin, place: placeAt(p.x, p.y) }));
+  const list = [...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: headURL(p.look), status: p.status || 'active', room: p.room || '', mic: !!p.mic, cam: !!p.cam, screen: !!p.screen, login: p.login || '', hand: p.hand || 0, muted: !!p.muted, admin: !!p.admin, spot: !!p.spot, place: placeAt(p.x, p.y) }));
   const key = JSON.stringify(list.map((p) => [p.id, p.name, p.status, p.room, p.mic, p.cam, p.screen, p.login, p.hand, p.muted, p.admin, p.place, p.avatar.length]));
   if (key === lastPeopleKey) return;
   lastPeopleKey = key;
@@ -1832,10 +1863,10 @@ function placeAt(x, y) {
 function publishPlace() { if (!me) return; const p = placeAt(me.x, me.y); if (p !== lastPlace) { lastPlace = p; ui.setPlace && ui.setPlace(p); } }
 // ---------- who you hear, and how loud (rules in hearing.js) ----------
 let nearSet = new Set();
-const meVoice = () => ({ x: me.x, y: me.y, room: myRoom, status: myStatus });
-const peopleVoice = () => [...people.values()].filter((p) => !isBlocked2(p)).map((p) => ({ id: p.id, x: p.tx, y: p.ty, room: p.room, status: p.status })); // latest reported spot, even when we aren't drawing
+const meVoice = () => ({ x: me.x, y: me.y, room: myRoom, status: myStatus, spot: mySpot });
+const peopleVoice = () => [...people.values()].filter((p) => !isBlocked2(p)).map((p) => ({ id: p.id, x: p.tx, y: p.ty, room: p.room, status: p.status, spot: !!p.spot })); // latest reported spot, even when we aren't drawing
 function hearing() {
-  if (!me) return { ids: [], gains: {}, blocked: [], spotlight: [], onStage: false };
+  if (!me) return { ids: [], gains: {}, blocked: [], spotlight: [], audience: [], onStage: false };
   return hearingRules(meVoice(), peopleVoice(), myRoom ? roomById(myRoom) : null, nearSet);
 }
 let lastNear = '', lastVoice = '', lastGains = {};
@@ -1848,12 +1879,12 @@ function publishNearby() {
     lastGains = h.gains;
     ui.setGains && ui.setGains(h.gains);
   }
-  const voice = { onStage: h.onStage, spotlight: h.spotlight, blocked: h.blocked };
+  const voice = { onStage: h.onStage, spotlight: h.spotlight, blocked: h.blocked, audience: h.audience };
   const vk = JSON.stringify(voice);
   if (vk !== lastVoice) { lastVoice = vk; ui.setVoice && ui.setVoice(voice); }
 }
 // the media layer asks before answering a call: Focus may have started since it was offered
-function canHear(id) { const p = people.get(id); if (!me) return false; if (p && isBlocked2(p)) return false; return p ? !focusBlocks(meVoice(), { room: p.room, status: p.status }) : myStatus !== 'focus'; } // unknown yet: their join is still on its way
+function canHear(id) { const p = people.get(id); if (!me) return false; if (p && isBlocked2(p)) return false; if (mySpot || (p && p.spot)) return true; return p ? !focusBlocks(meVoice(), { room: p.room, status: p.status }) : myStatus !== 'focus'; } // unknown yet: their join is still on its way
 // speaking levels, fed by the media layer
 const levels = new Map();
 function speakLevel(id) { return levels.get(id || 'me') || 0; }
@@ -1909,6 +1940,8 @@ return {
   locks: () => locks,
   // admins
   mod: (action, fields = {}) => send({ type: 'mod', action, ...fields }),
+  access: (action, fields = {}) => send({ type: 'access', action, ...fields }),
+  endSpotlight: () => send({ type: 'spotlight', on: false }),
   isAdmin: () => amAdmin,
   // meetings
   raiseHand: (on) => send({ type: 'hand', on: !!on }),

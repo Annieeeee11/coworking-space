@@ -79,6 +79,13 @@ func (h *Hub) moderate(c *client, m *wsMsg) {
 		return
 	}
 	switch m.Action {
+	case "spotlight", "unspotlight": // admins may spotlight anyone, themselves too
+		target, _, ok := h.findPerson(m.To)
+		if !ok {
+			return
+		}
+		h.setSpot(c, target, m.Action == "spotlight")
+
 	case "kick", "mute", "unmute", "lowerHand":
 		target, to, ok := h.findPerson(m.To)
 		if !ok || target == c {
@@ -96,7 +103,7 @@ func (h *Hub) moderate(c *client, m *wsMsg) {
 		case "mute", "unmute":
 			target.person.Muted = m.Action == "mute"
 			if target.person.Muted {
-				target.person.Mic = false
+				target.person.Mic, target.person.Spot = false, false
 			}
 		case "lowerHand":
 			target.person.Hand = 0
