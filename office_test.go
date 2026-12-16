@@ -165,3 +165,60 @@ func TestCleanChat(t *testing.T) {
 		t.Errorf("history %d", n)
 	}
 }
+
+func TestPublicMode(t *testing.T) {
+	hostKey := "host-key-0123456789"
+	o := NewOffice(Owner{ID: OwnerID(hostKey), Name: "vaanya"}, "owner", NewHub(), fakeLocal{map[string]Bot{"a": {ID: "a", Name: "Juno"}}}, &fakeSender{})
+	o.Public, o.JoinToken = true, "join-token-0123456789"
+	bot := o.Views()[0]
+	lo := parseIP("127.0.0.1")
+	if o.CanMessage(bot, "", lo) {
+		t.Error("public: loopback without a key must not count as the host (proxies look local)")
+	}
+	if !o.CanMessage(bot, hostKey, lo) {
+		t.Error("public: the host's personal link should still work")
+	}
+	if _, ok := o.Resolve("", lo); ok {
+		t.Error("public: loopback should resolve to nobody")
+	}
+	if o.reporterAllowed(lo, "") || o.reporterAllowed(parseIP("100.64.0.5"), "wrong") {
+		t.Error("public: reporters need the token, whatever their address")
+	}
+	if !o.reporterAllowed(parseIP("203.0.113.9"), "join-token-0123456789") {
+		t.Error("public: right token should be accepted")
+	}
+	o.Public = false
+	if !o.reporterAllowed(parseIP("100.64.0.5"), "") || o.reporterAllowed(parseIP("203.0.113.9"), "") {
+		t.Error("private: tailnet ok without token, internet not")
+	}
+}
+
+func TestPublicReporterToken(t *testing.T) {
+	hub := NewHub()
+	o := NewOffice(Owner{ID: OwnerID("host-key-0123456789"), Name: "host"}, "owner", hub, emptyRoster{}, nil)
+	o.Public, o.JoinToken = true, "join-token-0123456789"
+	srv := httptest.NewServer(http.HandlerFunc(o.ServeReporter))
+	defer srv.Close()
+	run := func(token string) int {
+		rep := &Reporter{HubURL: srv.URL, Name: "alice", Key: "alice-key-0123456789", Token: token, Sender: &fakeSender{}}
+		rep.views = func() []BotView { return []BotView{{ID: "s-1", Name: "Pixel"}} }
+		ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+		defer cancel()
+		go rep.Run(ctx)
+		n := 0
+		for i := 0; i < 30; i++ {
+			if n = len(o.Views()); n > 0 {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		<-ctx.Done()
+		return n
+	}
+	if n := run("nope"); n != 0 {
+		t.Errorf("wrong token let %d agents in", n)
+	}
+	if n := run("join-token-0123456789"); n != 1 {
+		t.Errorf("right token: %d agents", n)
+	}
+}

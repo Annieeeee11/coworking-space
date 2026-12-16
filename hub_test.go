@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -178,3 +180,50 @@ func TestHubRoomsChatWaveStatus(t *testing.T) {
 }
 
 func httptestHandler(h *Hub) http.Handler { return http.HandlerFunc(h.ServeWS) }
+
+func TestChatStoreSQLite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chat.db")
+	st, err := OpenChatStore("", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHub()
+	if err := h.UseStore(st); err != nil {
+		t.Fatal(err)
+	}
+	p := Person{ID: "p1", Name: "ana", Look: "cat"}
+	for i := 0; i < chatKeep+5; i++ {
+		h.addChat(p, "office", fmt.Sprintf("m%d", i))
+	}
+	h.addChat(p, "room:lounge", "in the lounge")
+	st.Enqueue(ChatMessage{ID: "dm1", Channel: "dm", From: "p1", Text: "secret", TS: 1}) // never stored
+	time.Sleep(300 * time.Millisecond)                                                   // saves are async
+	st.Close()
+
+	st2, err := OpenChatStore("", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	h2 := NewHub()
+	if err := h2.UseStore(st2); err != nil {
+		t.Fatal(err)
+	}
+	office := h2.ChatHistory()
+	if len(office) != chatKeep || office[len(office)-1].Text != fmt.Sprintf("m%d", chatKeep+4) || office[0].Name != "ana" {
+		t.Errorf("office after restart: %d msgs, last %+v", len(office), office[len(office)-1])
+	}
+	if r := h2.RoomHistory("lounge"); len(r) != 1 || r[0].Text != "in the lounge" {
+		t.Errorf("lounge = %+v", r)
+	}
+	if dm, _ := st2.Recent("dm", 10); len(dm) != 0 {
+		t.Error("direct messages must not be stored")
+	}
+	if st2.q("a = ? AND b = ?") != "a = ? AND b = ?" {
+		t.Error("sqlite placeholders changed")
+	}
+	pg := &ChatStore{pg: true}
+	if got := pg.q("a = ? AND b = ?"); got != "a = $1 AND b = $2" {
+		t.Errorf("postgres placeholders = %q", got)
+	}
+}

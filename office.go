@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -86,7 +87,31 @@ type Office struct {
 	localSnd Sender
 	mu       sync.Mutex
 	remotes  map[string]*remote // by owner id
+
+	// Public: the office is reachable from the internet (a cloud host, a
+	// tunnel or a proxy). Then "this machine" proves nothing, because proxied
+	// visitors look local, so ownership comes only from personal links, and
+	// reporters must present JoinToken.
+	Public    bool
+	JoinToken string
 }
+
+// trustLoopback reports whether a loopback address may act as the host.
+func (o *Office) trustLoopback(ip net.IP) bool { return !o.Public && ip != nil && ip.IsLoopback() }
+
+// reporterAllowed checks a reporter's address or join token.
+func (o *Office) reporterAllowed(ip net.IP, token string) bool {
+	if o.JoinToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(o.JoinToken)) == 1 {
+		return true
+	}
+	return !o.Public && Allowed(ip)
+}
+
+// emptyRoster is the hub's own roster when it runs without local agents.
+type emptyRoster struct{}
+
+func (emptyRoster) Views() []BotView          { return nil }
+func (emptyRoster) Lookup(string) (Bot, bool) { return Bot{}, false }
 
 // localRoster is the host's own watcher (an interface so tests can fake it).
 type localRoster interface {
@@ -193,7 +218,7 @@ func (o *Office) CanMessage(bot BotView, key string, ip net.IP) bool {
 	if o.Policy == "anyone" {
 		return true
 	}
-	if bot.OwnerID == o.Host.ID && ip != nil && ip.IsLoopback() {
+	if bot.OwnerID == o.Host.ID && o.trustLoopback(ip) {
 		return true
 	}
 	return key != "" && OwnerID(key) == bot.OwnerID
@@ -214,7 +239,7 @@ func (o *Office) Resolve(key string, ip net.IP) (Owner, bool) {
 		}
 		return Owner{ID: id}, true // their reporter may connect later
 	}
-	if ip != nil && ip.IsLoopback() {
+	if o.trustLoopback(ip) {
 		return o.Host, true
 	}
 	return Owner{}, false
@@ -246,8 +271,9 @@ func (o *Office) uniqueName(name, id string) string {
 
 // ServeReporter is the /reporter websocket a teammate's reporter connects to.
 func (o *Office) ServeReporter(w http.ResponseWriter, r *http.Request) {
-	if !Allowed(remoteIP(r)) {
-		http.Error(w, "reporters only from this machine or the tailnet", http.StatusForbidden)
+	ip := remoteIP(r)
+	if o.Public && o.JoinToken == "" {
+		http.Error(w, "this office takes no reporters (no join token set)", http.StatusForbidden)
 		return
 	}
 	conn, err := upgrader.Upgrade(w, r, nil)
@@ -257,12 +283,17 @@ func (o *Office) ServeReporter(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close()
 	conn.SetReadLimit(1 << 20)
 	var hello struct {
-		Type string `json:"type"`
-		Name string `json:"name"`
-		Key  string `json:"key"`
+		Type  string `json:"type"`
+		Name  string `json:"name"`
+		Key   string `json:"key"`
+		Token string `json:"token"`
 	}
 	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	if err := conn.ReadJSON(&hello); err != nil || hello.Type != "hello" || len(hello.Key) < 16 {
+		return
+	}
+	if !o.reporterAllowed(ip, hello.Token) {
+		conn.WriteJSON(map[string]any{"type": "error", "error": "wrong or missing join token (--join-token / JOIN_TOKEN)"})
 		return
 	}
 	conn.SetReadDeadline(time.Time{})

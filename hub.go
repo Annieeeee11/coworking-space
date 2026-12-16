@@ -89,6 +89,7 @@ type Hub struct {
 	repo     func() map[string]any
 	chat     []ChatMessage
 	roomChat map[string][]ChatMessage
+	store    *ChatStore // optional: saves chat across restarts
 }
 
 func NewHub() *Hub {
@@ -106,6 +107,9 @@ func (h *Hub) addChat(from Person, channel, text string) ChatMessage {
 		h.chat = keepLast(append(h.chat, m), chatKeep)
 	} else {
 		h.roomChat[channel] = keepLast(append(h.roomChat[channel], m), roomChatKeep)
+	}
+	if h.store != nil {
+		h.store.Enqueue(m)
 	}
 	return m
 }

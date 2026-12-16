@@ -17,6 +17,7 @@ type Reporter struct {
 	HubURL string // http://host:8040
 	Name   string
 	Key    string
+	Token  string // the hub's join token, needed for public hubs
 	Sender Sender
 	mu     sync.Mutex
 	conn   *websocket.Conn
@@ -89,7 +90,7 @@ func (r *Reporter) Run(ctx context.Context) {
 			continue
 		}
 		backoff = time.Second
-		conn.WriteJSON(map[string]any{"type": "hello", "name": r.Name, "key": r.Key})
+		conn.WriteJSON(map[string]any{"type": "hello", "name": r.Name, "key": r.Key, "token": r.Token})
 		r.mu.Lock()
 		r.conn = conn
 		r.mu.Unlock()

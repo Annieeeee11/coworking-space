@@ -1,3 +1,6 @@
 webhook.json
 wakes.jsonl
 /coworking-space
+chat.db
+chat.db-wal
+chat.db-shm

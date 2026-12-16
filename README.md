@@ -25,7 +25,8 @@ A tiny live pixel office for [agent-orchestrator](https://github.com/Orchestrato
   The rest of the office fades back while you're inside.
 - **Chat tabs:** 🏢 Office (everyone), 🚪 the room you're in, and 💬 direct messages.
   `T` jumps to the chat. Office and room messages also pop up as speech bubbles over the
-  speaker. Office keeps the last 100 messages and each room the last 50, in memory only.
+  speaker. Office keeps the last 100 messages and each room the last 50, saved in
+  `chat.db` (SQLite) or in Postgres when `DATABASE_URL` is set. Direct messages are never saved.
   Direct messages are relayed and never stored.
 - **Status:** Active, Busy, Focus time or Away, shown as the dot on your nametag and in
   the panel. Focus time mutes chat and wave sounds. You go Away automatically after 5
@@ -77,6 +78,11 @@ go run .
 | `--join` | | reporter mode (see below) |
 | `--key-file` | `~/Library/Application Support/coworking-space/owner.key` | your owner key (created on first run, mode 600) |
 | `--allow-any-prompt` | off | accept prompts from outside loopback and the tailnet |
+| `--public` / `PUBLIC=1` | off | reachable from the internet: trust only personal links, require the join token |
+| `--join-token` / `JOIN_TOKEN` | | shared secret for reporters (16+ characters); needed in public mode |
+| `--no-local` / `NO_LOCAL=1` | off | run the office without AO on this machine (cloud hosting) |
+| `--chat-db` | `chat.db` | SQLite file for chat history; `DATABASE_URL` (Postgres) wins if set |
+| `PORT` | | cloud hosts set this; the office listens on it |
 
 ## Shared office for several people
 
@@ -152,22 +158,83 @@ from this machine (loopback) or Tailscale addresses (`100.64.0.0/10`,
 `fd7a:115c:a1e0::/48`). Other LAN addresses can watch but get a 403 on send. Use
 `--allow-any-prompt` to lift that.
 
-## Tailscale
+## Share it with others
 
-The server binds `0.0.0.0:8040`, so any device on your tailnet can open it:
+There are two ways. Pick one.
+
+### A. Deploy the office to the cloud (no install on your Mac)
+
+The office runs on a free cloud host with a public URL. Your Mac (and each teammate's)
+runs a small **reporter** that streams its AO agents up to it. Chat history lives in
+Supabase so it survives restarts.
+
+```
+browser ──https──▶ office on Render ◀──wss── reporter on your Mac ──▶ your AO
+                         │
+                         └──▶ Supabase Postgres (chat history)
+```
+
+**1. Supabase (chat history)**
+
+1. Sign in at https://supabase.com and click **New project**. Pick a name, a strong
+   database password (save it in your password manager) and a region near you.
+2. When it's ready, click **Connect** at the top of the project.
+3. Under **Session pooler**, copy the URI. It looks like
+   `postgresql://postgres.<ref>:[YOUR-PASSWORD]@aws-0-<region>.pooler.supabase.com:5432/postgres`.
+   Put your password in place of `[YOUR-PASSWORD]`. Use the session pooler (port 5432),
+   not the direct connection, which needs IPv6, or the transaction pooler.
+4. Keep this URL private. It goes only into the host's environment settings, never into
+   git or a chat. The office creates its `chat_messages` table on first start.
+
+**2. Render (the office)**
+
+1. Sign in at https://render.com with GitHub.
+2. **New → Blueprint**, pick this repository. Render reads `render.yaml` and builds the
+   `Dockerfile`.
+3. When it asks for `DATABASE_URL`, paste the Supabase URL. Leave `GITHUB_TOKEN` empty
+   unless you want a higher GitHub rate limit.
+4. Deploy. Your office is at `https://coworking-space-xxxx.onrender.com`.
+5. Open the service's **Environment** tab and copy `JOIN_TOKEN` (Render generated it).
+
+**3. Your Mac (your agents)**
 
 ```bash
-tailscale status
+go build -o coworking-space .
 ```
 
 ```bash
-tailscale ip -4
+./coworking-space --join https://coworking-space-xxxx.onrender.com --join-token <JOIN_TOKEN> --name vaanya
 ```
 
-Then open `http://<hostname>.<tailnet>.ts.net:8040` or `http://<100.x.y.z>:8040`. Plain
-HTTP; the tailnet already encrypts the traffic. If Tailscale isn't installed yet, install
-it, then run `tailscale up --hostname=botvillage --accept-dns=false --ssh=false` and
-approve the login link. Reuse an existing node rather than creating a second one.
+It prints your personal link (`…/?key=…`). Open it once in your browser: that's what
+lets you message your own agents. Treat it like a password. Teammates run the same
+command with their own `--name`; give them the join token privately.
+
+Notes: Render's free plan sleeps after about 15 minutes without visitors, and the first
+visit after that takes up to a minute. The office runs in **public mode** there
+(`PUBLIC=1`): being on the same machine proves nothing behind a proxy, so the only way to
+message an agent is its owner's personal link, and reporters must present the join token.
+Any Docker host works the same way (Fly.io, Railway…): set `PUBLIC=1`, `NO_LOCAL=1`,
+`JOIN_TOKEN` and `DATABASE_URL`.
+
+### B. Tailscale (private, for a small team)
+
+The server binds `0.0.0.0:8040`, so any device on your tailnet can open
+`http://<hostname>.<tailnet>.ts.net:8040` or `http://<100.x.y.z>:8040`. Plain HTTP; the
+tailnet already encrypts the traffic. Install Tailscale, run
+`tailscale up --hostname=botvillage --accept-dns=false --ssh=false` and approve the login
+link. Reuse an existing node rather than creating a second one.
+
+## Chat history
+
+| Setting | Where chat is kept |
+|---|---|
+| default | `chat.db` (SQLite) next to the binary, gitignored |
+| `DATABASE_URL=postgres://…` | that Postgres database, e.g. Supabase |
+| `--chat-db ""` | memory only, gone on restart |
+
+Office keeps the newest 100 messages and each room the newest 50; older ones are
+trimmed. Direct messages are relayed between the two people and never saved anywhere.
 
 ## Tests
 
@@ -193,6 +260,8 @@ rooms.go     meeting room geometry (the browser builds walls from it)
 office.go    merges teammates' agents, owner keys, prompt routing, /reporter
 reporter.go  --join mode: stream your agents to someone else's office
 github.go    repo corner: GitHub events → visitors
+chatstore.go chat history in SQLite or Postgres (Supabase)
+Dockerfile, render.yaml   cloud deploy
 prompt.go    /api/prompt → AO daemon, access rules, wakes.jsonl
 avatar.go    deterministic critter faces
 demo.go      fake AO database for --demo

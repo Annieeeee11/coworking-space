@@ -60,7 +60,7 @@ const sfx = {
   beep() { for (let i = 0; i < 3; i++) tone(1200 + i * 200, 0.03, { type: 'sine', vol: 0.03, when: i * 0.05 }); },
   pop() { tone(700, 0.08, { type: 'triangle', vol: 0.04, slide: 400 }); },
 };
-function setMuted(m) { muted = m; localStorage.setItem('cw.mute', m ? '1' : '0'); $('muteHint').textContent = 'M: sound ' + (m ? 'off' : 'on'); }
+function setMuted(m) { muted = m; localStorage.setItem('cw.mute', m ? '1' : '0'); $('muteHint').textContent = m ? '🔇' : '🔊'; $('muteHint').title = (m ? 'Sound off' : 'Sound on') + ' (M)'; }
 setMuted(muted);
 
 // ---------- office layout ----------
@@ -910,21 +910,25 @@ function select(id) {
   const v = id && visitors.get(id);
   const a = id && agents.get(id);
   $('cardLink').hidden = true;
+  $('promptBar').hidden = !!v;
   if (v) {
     $('card').hidden = false;
     $('cardPfp').src = v.gh.avatar || '';
-    input.disabled = true; input.placeholder = `${v.gh.login} is a repo visitor (read-only)`;
+    input.disabled = true;
     updateCard();
-    return;
+  } else if (!a) {
+    $('card').hidden = true; input.disabled = true;
+  } else {
+    $('card').hidden = false;
+    $('cardPfp').src = '/avatars/' + encodeURIComponent(a.id);
+    const ok = me && canMessage(a);
+    input.disabled = !ok;
+    input.placeholder = !me ? 'Join the office to message agents' : ok ? `Message ${a.bot.name}…` : `Only ${a.bot.owner || 'its owner'} can message ${a.bot.name}`;
+    if (ok && !narrow()) input.focus({ preventScroll: true });
+    updateCard();
   }
-  if (!a) { $('card').hidden = true; input.disabled = true; input.placeholder = 'click an agent first…'; return; }
-  $('card').hidden = false;
-  $('cardPfp').src = '/avatars/' + encodeURIComponent(a.id);
-  const ok = me && canMessage(a);
-  input.disabled = !ok;
-  input.placeholder = !me ? 'join the office first…' : ok ? `message ${a.bot.name}…` : `only ${a.bot.owner || 'its owner'} can message ${a.bot.name}`;
-  if (ok) input.focus({ preventScroll: true });
-  updateCard();
+  $('promptSend').disabled = input.disabled;
+  if (pane === 'agents' && sideOpen()) renderAgents();
 }
 function ago(ms) { const s = Math.max(0, (Date.now() - ms) / 1000); return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + 'm ago' : s < 129600 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; }
 function goalWord(a, now) {
@@ -1025,14 +1029,16 @@ addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'w', 'a', 's', 'd'].includes(k)) { keys.add(k); e.preventDefault(); }
   if (k === 'm') setMuted(!muted);
-  if (k === 't' && me) { if (!sideOpen()) setSide(true); chatInput.focus({ preventScroll: true }); e.preventDefault(); return; }
+  if (k === 't' && me) { showPane('chat'); chatInput.focus({ preventScroll: true }); e.preventDefault(); return; }
+  if (k === 'p') { togglePane('people'); return; }
+  if (k === '?' || (k === '/' && e.shiftKey)) { $('help').hidden = false; return; }
   if (k === 'enter' && selectedId && me) { input.focus({ preventScroll: true }); e.preventDefault(); }
   if (EMOTES[k] && me && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'emote', emote: EMOTES[k] }));
 });
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
 
-// ---------- side panel: rooms, people, agents, chat ----------
+// ---------- side panel (people & rooms / chat / agents), dock, help ----------
 const STATUS = {
   active: { c: '#3fdc6a', t: 'Active' },
   busy: { c: '#ff5c5c', t: 'Busy' },
@@ -1043,64 +1049,84 @@ let myStatus = STATUS[localStorage.getItem('cw.status')] ? localStorage.getItem(
 let autoAway = false;
 const NAME_COLORS = ['#9fe3a8', '#f2b544', '#8fb4ff', '#ff9eb0', '#c9a6ff', '#7fe0e0', '#ffb27a'];
 const nameColor = (id) => NAME_COLORS[hash(id) % NAME_COLORS.length];
-const ROOM_ICON = { 'huddle-a': ['🗣️', '#3b5a8f'], 'huddle-b': ['💬', '#7a3b5a'], repo: ['🐙', '#24292f'], lounge: ['🛋️', '#5a52a8'], game: ['🏓', '#2f7a4f'] };
+const ROOM_ICON = { 'huddle-a': ['🗣️', '#3b5a8f'], 'huddle-b': ['💬', '#7a3b5a'], repo: ['🐙', '#3a3f4b'], lounge: ['🛋️', '#5a52a8'], game: ['🏓', '#2f7a4f'] };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const narrow = () => innerWidth <= 820;
 const sideOpen = () => !document.body.classList.contains('sideClosed');
+let pane = 'people';
 function setSide(open) {
   document.body.classList.toggle('sideClosed', !open);
-  localStorage.setItem('cw.side', open ? 'open' : 'closed');
-  fit(); updateUnread();
+  if (!narrow()) localStorage.setItem('cw.side', open ? 'open' : 'closed');
+  fit(); updateUnread(); updateDockOn();
 }
+function showPane(name) {
+  pane = name;
+  for (const b of $('paneTabs').children) b.setAttribute('aria-selected', String(b.dataset.pane === name));
+  for (const p of ['people', 'chat', 'agents']) $('pane-' + p).hidden = p !== name;
+  if (!sideOpen()) setSide(true);
+  if (name === 'chat') { const t = tabs.get(activeTab); if (t) t.unread = 0; renderTabs(); renderLog(); }
+  else renderSide();
+  updateUnread(); updateDockOn();
+}
+// clicking the dock button for the pane you're on closes the panel
+function togglePane(name) { if (sideOpen() && pane === name) setSide(false); else showPane(name); }
+for (const b of $('paneTabs').children) b.onclick = () => showPane(b.dataset.pane);
 $('sideClose').onclick = () => setSide(false);
-$('sideBtn').onclick = () => setSide(!sideOpen());
+$('sideBtn').onclick = () => setSide(true);
+$('dockChat').onclick = () => { togglePane('chat'); if (sideOpen() && me) chatInput.focus({ preventScroll: true }); };
+$('dockPeople').onclick = () => togglePane('people');
+function updateDockOn() { $('dockChat').classList.toggle('on', sideOpen() && pane === 'chat'); $('dockPeople').classList.toggle('on', sideOpen() && pane === 'people'); }
 
+function spriteHead(look, canvas) {
+  const c = canvas || mk(16, 14), g = c.getContext('2d');
+  g.clearRect(0, 0, 16, 14); if (look) g.drawImage(sprite(look, 'down', 'stand', 0), 0, 0, 16, 14, 0, 0, 16, 14);
+  return c;
+}
 function avatar(look, status) {
   const box = el('span', 'av');
-  if (look) { const c = mk(16, 14); c.getContext('2d').drawImage(sprite(look, 'down', 'stand', 0), 0, 0, 16, 14, 0, 0, 16, 14); box.append(c); }
+  if (look) box.append(spriteHead(look));
   if (status) { const d = el('span', 'sdot'); d.style.background = STATUS[status].c; box.append(d); }
   return box;
 }
-function actBtn(label, title, fn) { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = (e) => { e.stopPropagation(); fn(); }; return b; }
-const query = () => $('search').value.trim().toLowerCase();
-$('search').addEventListener('input', () => renderSide());
+function actBtn(label, title, fn) { const b = el('button', '', label); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); b.onclick = (e) => { e.stopPropagation(); fn(); }; return b; }
+$('search').addEventListener('input', () => renderPeople());
+$('agentSearch').addEventListener('input', () => renderAgents());
 
 function renderRooms() {
   const ul = $('roomList'); ul.replaceChildren();
   for (const r of ROOMS) {
     const inside = [...people.values()].filter((p) => p.room === r.id);
-    const li = el('li', 'row'); li.title = 'Walk to ' + r.name;
+    const mine = myRoom === r.id && me;
+    const li = el('li', 'row' + (mine ? ' selected' : '')); li.title = mine ? 'You are here' : 'Walk to ' + r.name;
     const [icon, bg] = ROOM_ICON[r.id] || ['🚪', '#444'];
     const ic = el('span', 'roomIcon', icon); ic.style.background = bg;
     const txt = el('div', 'rowText');
-    const name = el('div', 'rowName', r.name);
-    if (myRoom === r.id) { name.append(' '); name.append(el('span', 'here', 'YOU')); }
-    const n = inside.length + (myRoom === r.id && me ? 1 : 0);
-    txt.append(name, el('div', 'rowSub', n ? `${n} inside · own chat` : 'empty · own chat'));
+    const n = inside.length + (mine ? 1 : 0);
+    txt.append(el('div', 'rowName', r.name), el('div', 'rowSub', n ? `${n} inside` : 'empty'));
     const faces = el('div', 'faces');
-    for (const p of inside.slice(0, 4)) { const f = el('span', '', [...p.name][0].toUpperCase()); f.style.background = nameColor(p.id); f.title = p.name; faces.append(f); }
+    for (const p of inside.slice(0, 3)) { const f = el('span', '', [...p.name][0].toUpperCase()); f.style.background = nameColor(p.id); f.title = p.name; faces.append(f); }
     li.append(ic, txt, faces);
-    li.onclick = () => walkToRoom(r);
+    if (mine) li.append(el('span', 'here', 'HERE'));
+    else if (me) { const b = el('button', 'joinRoom', 'Join'); b.type = 'button'; b.onclick = (e) => { e.stopPropagation(); walkToRoom(r); }; li.append(b); }
+    li.onclick = () => { if (!mine) walkToRoom(r); };
     ul.append(li);
   }
 }
 function renderPeople() {
   const ul = $('peopleList'); ul.replaceChildren();
-  const q = query();
+  const q = $('search').value.trim().toLowerCase();
   if (me && (!q || me.name.toLowerCase().includes(q))) {
-    const li = el('li', 'row');
+    const li = el('li', 'row'); li.title = 'Change your status';
     const txt = el('div', 'rowText');
-    txt.append(el('div', 'rowName', me.name + ' (you)'));
-    const sel = el('select'); sel.id = 'statusPick'; sel.title = 'Your status';
-    for (const [k, v] of Object.entries(STATUS)) { const o = el('option', '', v.t); o.value = k; o.selected = k === myStatus; sel.append(o); }
-    sel.onchange = () => setMyStatus(sel.value);
-    sel.onclick = (e) => e.stopPropagation();
-    txt.append(sel);
+    const r = roomById(myRoom);
+    txt.append(el('div', 'rowName', me.name + ' (you)'), el('div', 'rowSub', STATUS[myStatus].t + (r ? ' · in ' + r.name : '')));
     li.append(avatar(me.look, myStatus), txt);
+    li.onclick = () => openStatusMenu();
     ul.append(li);
   }
   const others = [...people.values()].filter((p) => !q || p.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
   for (const p of others) {
-    const li = el('li', 'row'); li.dataset.id = p.id; li.title = 'Find ' + p.name;
+    const li = el('li', 'row'); li.dataset.id = p.id; li.title = 'Show ' + p.name + ' on the map';
     const txt = el('div', 'rowText');
     const r = roomById(p.room);
     txt.append(el('div', 'rowName', p.name), el('div', 'rowSub', STATUS[p.status || 'active'].t + (r ? ' · in ' + r.name : '')));
@@ -1110,36 +1136,74 @@ function renderPeople() {
     li.onclick = () => locate(p, false);
     ul.append(li);
   }
-  if (!me && !others.length) ul.append(el('li', 'empty', 'nobody here yet'));
-  else if (me && !others.length && !q) ul.append(el('li', 'empty', 'just you for now: share the link'));
-  const n = people.size + (me ? 1 : 0);
-  $('peopleCount').textContent = '· ' + n;
+  if (q && !others.length && !(me && me.name.toLowerCase().includes(q))) ul.append(el('li', 'empty', 'nobody matches'));
+  if (!q && !others.length) {
+    const box = el('div', 'invite');
+    const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+    box.append(el('div', '', local ? "It's just you. Others can't reach localhost; see the README for sharing a public link." : "It's just you. Invite people with this link:"));
+    if (!local) { const b = el('button', '', 'Copy invite link'); b.type = 'button'; b.onclick = () => { navigator.clipboard?.writeText(location.origin + '/'); b.textContent = 'Copied ✓'; }; box.append(b); }
+    ul.append(box);
+  }
+  $('peopleCount').textContent = '· ' + (people.size + (me ? 1 : 0));
 }
+const STATE_WORD = { work: 'working', idle: 'idle', sleep: 'asleep', wait: 'needs you', blocked: 'blocked' };
 function renderAgents() {
   const ul = $('agentList'); ul.replaceChildren();
-  const q = query(), now = performance.now();
-  const list = [...agents.values()].filter((a) => !a.leaving && (!q || (a.bot.name + ' ' + a.bot.task + ' ' + (a.bot.owner || '')).toLowerCase().includes(q)));
-  list.sort((a, b) => (a.mode === 'sleep') - (b.mode === 'sleep') || a.bot.name.localeCompare(b.bot.name));
+  const q = $('agentSearch').value.trim().toLowerCase(), now = performance.now();
+  const all = [...agents.values()].filter((a) => !a.leaving);
+  const list = all.filter((a) => !q || (a.bot.name + ' ' + a.bot.task + ' ' + (a.bot.owner || '')).toLowerCase().includes(q));
+  const rank = { wait: 0, blocked: 1, work: 2, idle: 3, sleep: 4 };
+  list.sort((a, b) => (rank[a.mode] ?? 3) - (rank[b.mode] ?? 3) || a.bot.name.localeCompare(b.bot.name));
   for (const a of list) {
-    const li = el('li', 'row'); li.title = a.bot.task;
-    const dot = el('span', 'adot'); dot.style.background = a.look.body;
+    const li = el('li', 'row' + (a.id === selectedId ? ' selected' : '')); li.title = a.bot.task;
+    const av = el('span', 'av'); av.append(spriteHead(a.look));
+    const own = el('span', 'sdot'); own.style.background = ownerColor(a.bot.ownerId); own.style.borderRadius = '3px'; av.append(own);
     const txt = el('div', 'rowText');
-    txt.append(el('div', 'rowName', a.bot.name), el('div', 'rowSub', goalWord(a, now) + ' · ' + a.bot.task));
-    const own = el('span', 'adot'); own.style.background = ownerColor(a.bot.ownerId); own.title = (a.bot.owner || 'host') + "'s agent";
-    li.append(dot, txt, own);
-    li.onclick = () => { select(a.id); sfx.blip(); };
-    if (a.id === selectedId) li.classList.add('flash');
+    txt.append(el('div', 'rowName', a.bot.name), el('div', 'rowSub', a.bot.task));
+    li.append(av, txt, el('span', 'state ' + (a.mode || 'idle'), STATE_WORD[a.mode] || goalWord(a, now)));
+    li.onclick = () => { select(a.id); sfx.blip(); if (narrow()) setSide(false); };
     ul.append(li);
   }
-  if (!list.length) ul.append(el('li', 'empty', q ? 'no matches' : 'no live sessions'));
-  $('agentCount').textContent = '· ' + list.length;
+  if (!list.length) ul.append(el('li', 'empty', q ? 'no matches' : 'no live sessions right now'));
+  $('agentCount').textContent = all.length || '';
 }
 let sideQueued = false;
 function renderSide() {
   if (sideQueued) return; sideQueued = true;
-  requestAnimationFrame(() => { sideQueued = false; renderRooms(); renderPeople(); renderAgents(); });
+  requestAnimationFrame(() => { sideQueued = false; renderRooms(); renderPeople(); renderAgents(); updateDockMe(); });
 }
-setInterval(() => { if (sideOpen()) renderAgents(); }, 2000);
+setInterval(() => { if (sideOpen() && pane === 'agents') renderAgents(); }, 2000);
+
+// dock: you, your status, emotes
+function updateDockMe() {
+  spriteHead(me && me.look, $('meAv'));
+  $('meName').textContent = me ? me.name : 'not joined';
+  $('meStatus').textContent = STATUS[myStatus].t + (roomById(myRoom) ? ' · ' + roomById(myRoom).name : '');
+  $('meDot').style.background = STATUS[myStatus].c;
+}
+function openStatusMenu() {
+  const m = $('statusMenu');
+  if (!m.hidden) { m.hidden = true; return; }
+  m.replaceChildren();
+  for (const [k, v] of Object.entries(STATUS)) {
+    const b = el('button'); b.type = 'button';
+    const d = el('span', 'dot'); d.style.background = v.c;
+    b.append(d, v.t + (k === myStatus ? '  ✓' : ''));
+    b.onclick = () => { setMyStatus(k); m.hidden = true; };
+    m.append(b);
+  }
+  m.append(el('hr'));
+  const look = el('button', '', '🎨  Change name or look'); look.type = 'button'; look.onclick = () => { m.hidden = true; openJoin(); };
+  m.append(look);
+  m.hidden = false;
+}
+$('dockMe').onclick = (e) => { e.stopPropagation(); if (me) openStatusMenu(); else openJoin(); };
+addEventListener('click', (e) => { if (!$('statusMenu').hidden && !$('statusMenu').contains(e.target)) $('statusMenu').hidden = true; });
+for (const b of document.querySelectorAll('[data-emote]')) b.onclick = () => { if (me && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'emote', emote: b.dataset.emote })); };
+$('muteHint').onclick = () => setMuted(!muted);
+$('helpBtn').onclick = () => { $('help').hidden = false; };
+$('helpClose').onclick = () => { $('help').hidden = true; localStorage.setItem('cw.helped', '1'); };
+$('help').onclick = (e) => { if (e.target === $('help')) $('helpClose').onclick(); };
 
 // actions
 function walkToRoom(r) {
@@ -1147,22 +1211,23 @@ function walkToRoom(r) {
   if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off');
   const d = r.doors[0], inside = d.side === 'top' ? { x: r.x + d.at + d.w / 2, y: r.y + 16 } : { x: r.x + r.w / 2, y: r.y + r.h / 2 };
   goTo(me, inside.x, inside.y);
+  if (narrow()) setSide(false);
 }
 function locate(p, walk) {
   p.pingUntil = performance.now() + 2400;
-  if (walk && me) { if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off'); goTo(me, p.x + (me.x < p.x ? -12 : 12), p.y); }
+  if (walk && me) { if (me.visit && me.visit.phase === 'going') cancelVisit('you walked off'); goTo(me, p.x + (me.x < p.x ? -12 : 12), p.y); if (narrow()) setSide(false); }
 }
 function wave(p) {
   if (!me || !ws || ws.readyState !== 1) return;
   ws.send(JSON.stringify({ type: 'wave', to: p.id }));
-  toast(`👋 you waved at ${p.name}`, [], 2500);
+  toast(`👋 You waved at ${p.name}`, [], 2500);
 }
 function setMyStatus(s, auto = false) {
   if (!STATUS[s]) return;
   myStatus = s; autoAway = auto;
   if (!auto) localStorage.setItem('cw.status', s);
   if (ws && ws.readyState === 1 && me) ws.send(JSON.stringify({ type: 'status', status: s }));
-  renderPeople();
+  renderPeople(); updateDockMe();
 }
 // away after 5 minutes in another tab, back when you return
 let awayTimer = null;
@@ -1172,11 +1237,11 @@ document.addEventListener('visibilitychange', () => {
   else if (autoAway) setMyStatus('active');
 });
 function flashRow(id) {
-  if (!sideOpen()) setSide(true);
-  requestAnimationFrame(() => {
+  showPane('people');
+  requestAnimationFrame(() => requestAnimationFrame(() => {
     const li = $('peopleList').querySelector(`[data-id="${CSS.escape(id)}"]`); if (!li) return;
     li.scrollIntoView({ block: 'nearest' }); li.classList.add('flash'); setTimeout(() => li.classList.remove('flash'), 1600);
-  });
+  }));
 }
 
 // toasts
@@ -1196,20 +1261,26 @@ function ensureTab(key, title) { let t = tabs.get(key); if (!t) { t = { title, l
 ensureTab('office', 'Office');
 function tabKey(m) { return m.channel === 'office' ? 'office' : m.channel.startsWith('room:') ? 'room' : 'dm:' + (m.from === selfId ? m.to : m.from); }
 function chatTime(ts) { const d = new Date(ts); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
-function lineEl(m) {
-  const li = el('li', m.sys ? 'sys' : '');
-  if (m.sys) { li.textContent = m.text; return li; }
-  const who = el('span', 'who', m.from === selfId ? 'you' : m.name);
-  who.style.color = m.from === selfId ? '#ffffff' : nameColor(m.from);
-  li.append(who, document.createTextNode(m.text), el('span', 'when', chatTime(m.ts)));
+function lineEl(m, prev) {
+  if (m.sys) return el('li', 'sys', m.text);
+  const cont = prev && !prev.sys && prev.from === m.from && m.ts - prev.ts < 180000;
+  const li = el('li', cont ? 'cont' : '');
+  const mine = m.from === selfId;
+  const av = el('span', 'bubbleAv', [...(m.name || '?')][0].toUpperCase()); av.style.background = mine ? '#ffffff' : nameColor(m.from);
+  const body = el('div', 'msgBody'), head = el('div', 'msgHead');
+  const who = el('span', 'who', mine ? 'You' : m.name); who.style.color = mine ? '#ffffff' : nameColor(m.from);
+  head.append(who, el('span', 'when', chatTime(m.ts)));
+  body.append(head, el('div', 'msgText', m.text));
+  li.append(av, body);
   return li;
 }
+function chatVisible() { return sideOpen() && pane === 'chat'; }
 function renderTabs() {
   const bar = $('chatTabs'); bar.replaceChildren();
   for (const [key, t] of tabs) {
     const b = el('button', 'tab'); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(key === activeTab));
     b.append((key === 'office' ? '🏢 ' : key === 'room' ? '🚪 ' : '💬 ') + t.title);
-    if (t.unread) b.append(el('span', 'n', t.unread > 9 ? '9+' : String(t.unread)));
+    if (t.unread) b.append(el('span', 'badge', t.unread > 9 ? '9+' : String(t.unread)));
     if (key.startsWith('dm:')) { const x = el('span', 'x', '×'); x.title = 'Close'; x.onclick = (e) => { e.stopPropagation(); tabs.delete(key); if (activeTab === key) activeTab = 'office'; renderTabs(); renderLog(); }; b.append(x); }
     b.onclick = () => switchTab(key);
     bar.append(b);
@@ -1218,26 +1289,29 @@ function renderTabs() {
 }
 function renderLog() {
   const t = tabs.get(activeTab) || tabs.get('office');
-  chatLog.replaceChildren(...t.log.map(lineEl));
-  if (!t.log.length) chatLog.append(el('li', 'sys', activeTab === 'office' ? 'office chat: everyone sees this. say hi 👋' : activeTab === 'room' ? 'room chat: only people in this room see it' : 'direct message: only the two of you see this'));
+  chatLog.replaceChildren(...t.log.map((m, i) => lineEl(m, t.log[i - 1])));
+  if (!t.log.length) chatLog.append(el('li', 'sys', activeTab === 'office' ? 'Office chat: everyone in the office sees this. Say hi 👋' : activeTab === 'room' ? 'Room chat: only people in this room see it.' : 'Direct message: only the two of you see this.'));
   chatLog.scrollTop = chatLog.scrollHeight;
-  if (!me) { chatInput.disabled = true; chatInput.placeholder = 'join to chat…'; return; }
-  chatInput.disabled = false;
-  chatInput.placeholder = activeTab === 'office' ? 'Message everyone' : activeTab === 'room' ? 'Message ' + t.title : 'Message ' + t.title;
+  const ok = !!me && ws && ws.readyState === 1;
+  chatInput.disabled = !me; $('chatSend').disabled = !me;
+  chatInput.placeholder = !me ? 'Join the office to chat' : !ok ? 'Reconnecting…' : activeTab === 'office' ? 'Message everyone' : 'Message ' + t.title;
 }
 function switchTab(key) { activeTab = key; const t = tabs.get(key); if (t) t.unread = 0; renderTabs(); renderLog(); if (me) chatInput.focus({ preventScroll: true }); }
 function updateUnread() {
   const n = [...tabs.values()].reduce((s, t) => s + t.unread, 0);
-  const u = $('unread'); u.hidden = !n || sideOpen(); u.textContent = n > 9 ? '9+' : n;
+  const label = n > 9 ? '9+' : String(n);
+  for (const id of ['chatBadge', 'dockBadge']) { $(id).hidden = !n || chatVisible(); $(id).textContent = label; }
+  $('unread').hidden = !n || sideOpen(); $('unread').textContent = label;
 }
-function openDM(id, name) { ensureTab('dm:' + id, name); if (!sideOpen()) setSide(true); switchTab('dm:' + id); }
+function openDM(id, name) { ensureTab('dm:' + id, name); activeTab = 'dm:' + id; showPane('chat'); switchTab('dm:' + id); }
 function pushLine(key, m) {
   const t = tabs.get(key); if (!t) return;
+  const prev = t.log[t.log.length - 1];
   t.log.push(m); if (t.log.length > 150) t.log.shift();
-  if (key === activeTab && sideOpen()) {
-    chatLog.querySelector('.sys:only-child')?.remove();
-    const atBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 40;
-    chatLog.append(lineEl(m));
+  if (key === activeTab && chatVisible()) {
+    if (t.log.length === 1 || (t.log.length > 1 && chatLog.children.length === 1 && chatLog.firstChild.className === 'sys' && !prev)) chatLog.replaceChildren();
+    const atBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
+    chatLog.append(lineEl(m, prev));
     if (atBottom || m.from === selfId) chatLog.scrollTop = chatLog.scrollHeight;
   } else if (!m.sys && m.from !== selfId) { t.unread++; renderTabs(); }
 }
@@ -1248,9 +1322,12 @@ function onChat(m) {
     const other = m.from === selfId ? m.to : m.from;
     const p = people.get(other);
     if (!tabs.has(key)) { ensureTab(key, m.from === selfId ? (p ? p.name : 'them') : m.name); renderTabs(); }
-    if (m.from !== selfId && (activeTab !== key || !sideOpen())) toast(`💬 ${m.name}: ${clipText(m.text, 40)}`, [['Reply', () => openDM(m.from, m.name)]], 6000);
   }
   pushLine(key, m);
+  if (m.from !== selfId && !(key === activeTab && chatVisible())) {
+    const where = key === 'office' ? '' : key === 'room' ? ' (room)' : ' (direct)';
+    toast(`💬 ${m.name}${where}: ${clipText(m.text, 40)}`, [['Reply', () => { activeTab = key; showPane('chat'); switchTab(key); }]], 5000);
+  }
   if (!key.startsWith('dm:')) { // spoken out loud: a bubble over the speaker
     const p = m.from === selfId ? me : people.get(m.from);
     if (p) p.bubble = { text: clipText(m.text, 26), until: performance.now() + 5000 };
@@ -1263,9 +1340,10 @@ function onRoom(msg) {
   if (r) {
     const t = ensureTab('room', r.name);
     t.log = (msg.chat || []).slice(); t.unread = 0;
-    t.log.push({ sys: true, text: `you walked into ${r.name}. only people in here see this chat` });
+    t.log.push({ sys: true, text: `You walked into ${r.name}. Only people in here see this chat.` });
     activeTab = 'room';
-    sfx.chime();
+    if (myStatus !== 'focus') sfx.chime();
+    if (!chatVisible()) toast(`🚪 You're in ${r.name}`, [['Open room chat', () => showPane('chat')]], 4000);
   } else {
     tabs.delete('room');
     if (activeTab === 'room') activeTab = 'office';
@@ -1281,7 +1359,9 @@ function onWave(msg) {
 $('chatForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = chatInput.value.trim();
-  if (!text || !me || !ws || ws.readyState !== 1) return;
+  if (!text) return;
+  if (!me) { openJoin(); return; }
+  if (!ws || ws.readyState !== 1) { pushLine(activeTab, { sys: true, text: '⚠ Not connected, trying again…' }); return; }
   const msg = { type: 'chat', text, channel: 'office' };
   if (activeTab === 'room') msg.channel = 'room';
   else if (activeTab.startsWith('dm:')) { msg.channel = 'dm'; msg.to = activeTab.slice(3); }
@@ -1289,7 +1369,9 @@ $('chatForm').addEventListener('submit', (e) => {
   chatInput.value = '';
 });
 renderTabs(); renderLog();
-setSide(localStorage.getItem('cw.side') ? localStorage.getItem('cw.side') === 'open' : innerWidth > 760);
+setSide(narrow() ? false : localStorage.getItem('cw.side') !== 'closed');
+showPane('people');
+if (narrow()) setSide(false);
 
 // ---------- join modal ----------
 let pickedLook = localStorage.getItem('cw.look') || 'hoodie';
@@ -1313,12 +1395,13 @@ $('joinForm').addEventListener('submit', (e) => {
   joinAs(name, pickedLook);
   $('join').hidden = true;
   $('joinName').blur();
+  if (!localStorage.getItem('cw.helped')) $('help').hidden = false;
 });
 function joinAs(name, lookName) {
   const look = PLAYER_LOOKS[lookName] || PLAYER_LOOKS.simple;
   if (!me) { const h = homeSpot(); me = Object.assign(makeMover(h.x, h.y, PLAYER_SPEED), { id: selfId, visit: null, bubble: null, emote: null, pose: 'stand' }); }
   me.name = name; me.look = look; me.lookName = lookName;
-  sendJoin(); updateCounts(); renderSide(); renderLog();
+  sendJoin(); updateCounts(); renderSide(); renderLog(); updateDockMe();
   if (selectedId) select(selectedId);
 }
 $('lookBtn').onclick = openJoin;
@@ -1549,8 +1632,8 @@ function frame(now) {
 
 // ---------- layout ----------
 function fit() {
-  const side = sideOpen() && innerWidth > 760 ? $('side').offsetWidth : 0;
-  const s = Math.max(1, Math.min((innerWidth - side - 16) / W, (innerHeight - 64 - 40) / H));
+  const side = sideOpen() && !narrow() ? $('side').offsetWidth : 0;
+  const s = Math.max(0.5, Math.min((innerWidth - side - (narrow() ? 12 : 32)) / W, (innerHeight - 64 - 60) / H));
   cv.style.width = Math.floor(W * s) + 'px'; cv.style.height = Math.floor(H * s) + 'px';
 }
 addEventListener('resize', fit); fit();

@@ -43,7 +43,19 @@ func main() {
 	keyFile := flag.String("key-file", defaultKeyFile(), "where your owner key lives (created on first run, mode 600)")
 	repo := flag.String("repo", "OrchestratorInc/agent-orchestrator", "GitHub repo for the repo-activity corner (\"\" to turn off)")
 	prompts := flag.String("prompts", "owner", "who may message an agent: owner (only whoever runs it) or anyone")
+	public := flag.Bool("public", os.Getenv("PUBLIC") == "1", "the office is reachable from the internet: trust only personal links, require a join token for reporters (env PUBLIC=1)")
+	joinToken := flag.String("join-token", os.Getenv("JOIN_TOKEN"), "shared secret reporters must present (env JOIN_TOKEN); required with --public")
+	noLocal := flag.Bool("no-local", os.Getenv("NO_LOCAL") == "1", "hub only: no AO on this machine, agents come from reporters (env NO_LOCAL=1)")
+	chatDB := flag.String("chat-db", "chat.db", "SQLite file that keeps chat history (\"\" to keep it in memory only); DATABASE_URL (Postgres, e.g. Supabase) wins if set")
 	flag.Parse()
+	listenSet := false
+	flag.Visit(func(f *flag.Flag) { listenSet = listenSet || f.Name == "listen" })
+	if p := os.Getenv("PORT"); p != "" && !listenSet { // Render, Fly, Railway… tell us the port
+		*listen = "0.0.0.0:" + p
+	}
+	if *public && *joinToken != "" && len(*joinToken) < 16 {
+		log.Fatalf("--join-token must be at least 16 characters")
+	}
 	if strings.HasPrefix(*listen, ":") {
 		*listen = "0.0.0.0" + *listen
 	}
@@ -59,10 +71,15 @@ func main() {
 		log.Fatalf("owner key: %v", err)
 	}
 
-	// Local agents: AO, or the demo.
+	// Local agents: AO, the demo, or none (--no-local).
 	dbPath := filepath.Join(*data, "ao.db")
 	var sender Sender
-	if *demo {
+	if *noLocal && *join != "" {
+		log.Fatalf("--no-local and --join don't mix: a reporter streams local agents")
+	}
+	if *noLocal {
+		// nothing to read; agents arrive from reporters
+	} else if *demo {
 		d, err := StartDemo(ctx)
 		if err != nil {
 			log.Fatalf("demo: %v", err)
@@ -80,14 +97,16 @@ func main() {
 		cancel()
 		sender = ao
 	}
-	store, err := OpenStore(dbPath, !*demo)
-	if err != nil {
-		log.Fatalf("store: %v", err)
+	var store *Store
+	if !*noLocal {
+		if store, err = OpenStore(dbPath, !*demo); err != nil {
+			log.Fatalf("store: %v", err)
+		}
+		defer store.Close()
 	}
-	defer store.Close()
 
 	if *join != "" {
-		rep := &Reporter{HubURL: *join, Name: *name, Key: key, Sender: sender}
+		rep := &Reporter{HubURL: *join, Name: *name, Key: key, Token: *joinToken, Sender: sender}
 		w := NewWatcher(store, rep.Emit, 250*time.Millisecond)
 		rep.views = w.Views
 		go w.Run(ctx, dbPath)
@@ -102,9 +121,26 @@ func main() {
 	}
 	hub.Policy = *prompts
 	var office *Office
-	w := NewWatcher(store, func(v any) { office.FromLocal(v) }, 250*time.Millisecond)
-	office = NewOffice(Owner{ID: OwnerID(key), Name: clipRunes(*name, 16)}, *prompts, hub, w, sender)
+	var w *Watcher
+	var local localRoster = emptyRoster{}
+	if store != nil {
+		w = NewWatcher(store, func(v any) { office.FromLocal(v) }, 250*time.Millisecond)
+		local = w
+	}
+	office = NewOffice(Owner{ID: OwnerID(key), Name: clipRunes(*name, 16)}, *prompts, hub, local, sender)
+	office.Public, office.JoinToken = *public, *joinToken
 	hub.roster, hub.owners, hub.resolve = office.Views, office.Owners, office.Resolve
+
+	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" || *chatDB != "" {
+		cs, err := OpenChatStore(dbURL, *chatDB)
+		if err != nil {
+			log.Fatalf("chat history: %v", err)
+		}
+		if err := hub.UseStore(cs); err != nil {
+			log.Fatalf("chat history: %v", err)
+		}
+		defer cs.Close()
+	}
 
 	var feed *RepoFeed
 	if *repo != "" {
@@ -114,7 +150,9 @@ func main() {
 			hub.Broadcast(map[string]any{"type": "repo", "repo": hub.repo()})
 		})
 	}
-	go w.Run(ctx, dbPath)
+	if w != nil {
+		go w.Run(ctx, dbPath)
+	}
 
 	sub, _ := fs.Sub(staticFS, "static")
 	mux := http.NewServeMux()
@@ -125,7 +163,8 @@ func main() {
 		writeJSON(rw, 200, map[string]any{"bots": office.Views(), "owners": office.Owners(), "people": hub.People()})
 	})
 	mux.Handle("/avatars/", &AvatarHandler{Dir: filepath.Join(*data, "avatars")})
-	mux.Handle("/api/prompt", &PromptHandler{Office: office, Hub: hub, AllowAny: *allowAny, WakeLog: "wakes.jsonl"})
+	mux.Handle("/api/prompt", &PromptHandler{Office: office, Hub: hub, AllowAny: *allowAny || *public, WakeLog: "wakes.jsonl"})
+	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte("ok")) })
 
 	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -136,7 +175,15 @@ func main() {
 	}()
 	port := (*listen)[strings.LastIndex(*listen, ":"):]
 	log.Printf("Coworking space on http://%s (open http://localhost%s)", *listen, port)
-	log.Printf("teammates join with: coworking-space --join http://<this-machine>%s --name <their name>", port)
+	if *public {
+		log.Printf("public mode: ownership only via personal links; reporters need the join token")
+		if w != nil {
+			log.Printf("to message your own agents, open your personal link: <office url>/?key=<contents of %s>", *keyFile)
+		}
+		log.Printf("teammates join with: coworking-space --join <office url> --join-token <token> --name <their name>")
+	} else {
+		log.Printf("teammates join with: coworking-space --join http://<this-machine>%s --name <their name>", port)
+	}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
