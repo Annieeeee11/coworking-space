@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import clsx from "clsx";
-import { closeMeeting, loadNotify, openChat, openMeeting, setTheme, togglePane, useOffice, type Theme } from "@/lib/store";
+import { closeMeeting, loadNotify, openChat, openMeeting, setTheme, togglePane, useOffice } from "@/lib/store";
 import { startRTC, stopRTC } from "@/lib/rtc";
 import { Stage } from "./Stage";
 import { Rail } from "./Rail";
@@ -36,8 +36,8 @@ export function Office() {
   const left = useOffice((s) => s.left);
 
   useEffect(() => {
-    const saved = localStorage.getItem("cw.theme") as Theme | null;
-    setTheme(saved === "dark" ? "dark" : "light");
+    const saved = localStorage.getItem("cw.theme");
+    setTheme(saved === "dark" || saved === "system" ? saved : "light");
     loadNotify();
     // the panel starts closed on phones so the map is visible
     if (window.innerWidth < 900) useOffice.setState({ sideOpen: false });

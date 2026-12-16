@@ -20,7 +20,7 @@ function rng(seed: number) {
   };
 }
 
-function paint(cv: HTMLCanvasElement, word: string) {
+function paint(cv: HTMLCanvasElement, word: string, edge: string) {
   const w = cv.clientWidth, h = cv.clientHeight;
   if (!w || !h) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -128,7 +128,7 @@ function paint(cv: HTMLCanvasElement, word: string) {
 
   // a ragged dark edge where the sky meets the card
   g.globalAlpha = 1;
-  g.strokeStyle = CARD;
+  g.strokeStyle = edge;
   const e = Math.min(h, w * 0.55); // how deep the edge goes: a strip, even on a tall phone screen
   for (let x = -10; x < w + 10; x += 1.6) {
     const top = h - e * (0.16 - 0.035 * Math.sin(x * 0.012) - 0.025 * Math.sin(x * 0.041 + 2)) - rand() * rand() * e * 0.12;
@@ -149,28 +149,33 @@ function paint(cv: HTMLCanvasElement, word: string) {
     g.stroke();
   }
   g.globalAlpha = 1;
-  g.fillStyle = CARD;
+  g.fillStyle = edge;
   g.fillRect(0, h - 3, w, 3);
 }
 
-/** A night sky of brush strokes with a word written across it. */
-export function NightArt({ word, className }: { word: string; className?: string }) {
+/**
+ * A night sky of brush strokes with a word written across it. `edge` is the
+ * colour of whatever sits below, which the ragged bottom edge fades into: a
+ * colour, or a CSS variable such as "--color-panel" (remount on theme change).
+ */
+export function NightArt({ word, edge = CARD, className }: { word: string; edge?: string; className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const cv = ref.current;
     if (!cv) return;
+    const color = edge.startsWith("--") ? getComputedStyle(cv).getPropertyValue(edge).trim() || CARD : edge;
     let last = "";
     const ro = new ResizeObserver(() => {
       const size = `${cv.clientWidth}x${cv.clientHeight}`;
       if (size === last) return;
       last = size;
-      paint(cv, word);
+      paint(cv, word, color);
     });
     ro.observe(cv);
     // repaint once the rounded font has loaded, if it wasn't ready
-    document.fonts?.ready.then(() => paint(cv, word));
+    document.fonts?.ready.then(() => paint(cv, word, color));
     return () => ro.disconnect();
-  }, [word]);
+  }, [word, edge]);
   return <canvas ref={ref} role="img" aria-label={word} className={clsx("block w-full", className)} />;
 }
 

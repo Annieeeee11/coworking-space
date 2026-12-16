@@ -2,8 +2,10 @@
 
 import clsx from "clsx";
 import { useEffect, useRef, useState } from "react";
+import { ArrowRight } from "lucide-react";
 import { afterFirstEnter, signInURL, signOut, useOffice } from "@/lib/store";
-import { Button, GithubMark } from "./ui";
+import { GithubMark } from "./ui";
+import { NightArt } from "./Welcome";
 import { AvatarMaker, startCode } from "./AvatarMaker";
 import { parseLook } from "@/engine/looks";
 
@@ -19,6 +21,7 @@ function JoinForm() {
   const looks = useOffice((s) => s.looks);
   const me = useOffice((s) => s.me);
   const auth = useOffice((s) => s.auth);
+  const theme = useOffice((s) => s.theme);
   const acct = auth.account;
   // signed in: start from the saved profile; otherwise from this browser
   const [name, setName] = useState(() => me?.name ?? (acct?.name || game?.savedProfile().name) ?? "");
@@ -49,13 +52,18 @@ function JoinForm() {
           e.preventDefault();
           submit();
         }}
-        className="max-h-[92dvh] w-full max-w-[460px] animate-pop overflow-y-auto rounded-3xl border border-line bg-panel p-6 shadow-2xl"
+        aria-label={firstTime ? "Welcome to the office" : "Your name and look"}
+        className="max-h-[92dvh] w-full max-w-[480px] animate-pop overflow-y-auto rounded-[28px] bg-panel shadow-2xl ring-1 ring-line"
       >
-        <div className="text-2xl">🏢</div>
-        <h2 className="mt-2 text-[20px] font-bold tracking-tight">{firstTime ? "Welcome to the office" : "Your name and look"}</h2>
-        <p className="mt-1 text-[13.5px] text-dim">
-          {firstTime ? "Pick a name and a look, then walk around, chat, and check on the agents at work." : "Everyone in the office sees the change right away."}
-        </p>
+        {/* the art fades into the card, so repaint it when the theme changes */}
+        <NightArt key={theme} word={firstTime ? "Hello" : "New look?"} edge="--color-panel" className="aspect-[2.5/1]" />
+        <div className="px-6 pb-6 sm:px-8 sm:pb-8">
+        <div className="text-center">
+          <h2 className="text-[22px] font-bold tracking-tight">{firstTime ? "Welcome to the office" : "Your name and look"}</h2>
+          <p className="mx-auto mt-1.5 max-w-[360px] text-[14px] leading-relaxed text-balance text-dim">
+            {firstTime ? "Pick a name and a look, then walk around, chat, and check on the agents at work." : "Everyone in the office sees the change right away."}
+          </p>
+        </div>
 
         <AccountRow enabled={auth.enabled} />
 
@@ -66,12 +74,12 @@ function JoinForm() {
           maxLength={20}
           onChange={(e) => setName(e.target.value)}
           placeholder="What should people call you?"
-          className="mt-1.5 h-11 w-full rounded-xl border border-line bg-base px-3.5 text-[14px] outline-none placeholder:text-faint focus:border-accent/60"
+          className="mt-1.5 h-12 w-full rounded-2xl border border-line bg-raised px-4 text-[14px] outline-none placeholder:text-faint focus:border-accent/60"
         />
 
         <div className="mt-5 flex items-center justify-between">
           <span className="text-[12px] font-semibold text-dim">Look</span>
-          <div className="flex rounded-lg bg-raised p-0.5 text-[12px] font-semibold">
+          <div className="flex rounded-full bg-raised p-1 text-[12px] font-semibold">
             {(["Presets", "Make your own"] as const).map((t, i) => (
               <button
                 key={t}
@@ -81,7 +89,7 @@ function JoinForm() {
                   setCustom(i === 1);
                   if (i === 1) setLook(startCode(look));
                 }}
-                className={clsx("rounded-md px-2.5 py-1 transition", custom === (i === 1) ? "bg-panel text-fg shadow-sm" : "text-dim hover:text-fg")}
+                className={clsx("rounded-full px-3 py-1 transition", custom === (i === 1) ? "bg-panel text-fg shadow-sm" : "text-dim hover:text-fg")}
               >
                 {t}
               </button>
@@ -113,15 +121,20 @@ function JoinForm() {
           </div>
         )}
 
-        <div className="mt-6 flex gap-2">
+        <div className="mt-7 flex gap-2">
           {!firstTime && (
-            <Button variant="ghost" className="h-11 flex-1" onClick={() => useOffice.setState({ joinOpen: false })}>
+            <button type="button" className="h-12 flex-1 rounded-full text-[14px] font-semibold text-dim transition hover:bg-hover hover:text-fg" onClick={() => useOffice.setState({ joinOpen: false })}>
               Cancel
-            </Button>
+            </button>
           )}
-          <Button type="submit" className="h-11 flex-[2] text-[14px]">
+          <button
+            type="submit"
+            className="flex h-12 flex-[2] items-center justify-center gap-2.5 rounded-full bg-fg text-[15px] font-semibold text-panel transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
             {firstTime ? "Enter the office" : "Save"}
-          </Button>
+            <ArrowRight size={17} strokeWidth={2.4} />
+          </button>
+        </div>
         </div>
       </form>
     </div>
@@ -135,7 +148,7 @@ function AccountRow({ enabled }: { enabled: boolean }) {
   const acct = useOffice((s) => s.auth.account);
   if (acct)
     return (
-      <div className="mt-4 flex items-center gap-2.5 rounded-xl bg-raised px-3 py-2">
+      <div className="mt-5 flex items-center gap-2.5 rounded-2xl bg-raised px-3.5 py-2.5">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {acct.avatar && <img src={acct.avatar} alt="" className="size-7 rounded-full" />}
         <div className="min-w-0 flex-1 text-[12.5px] leading-tight">
@@ -147,11 +160,11 @@ function AccountRow({ enabled }: { enabled: boolean }) {
         </button>
       </div>
     );
-  const button = "mt-4 flex h-11 items-center justify-center gap-2 rounded-xl text-[13.5px] font-semibold transition";
+  const button = "mt-5 flex h-12 items-center justify-center gap-2 rounded-full text-[14px] font-semibold transition";
   return (
     <>
       {enabled ? (
-        <a href={signInURL()} className={clsx(button, "bg-fg text-base hover:opacity-90")}>
+        <a href={signInURL()} className={clsx(button, "border border-line bg-raised text-fg hover:bg-hover")}>
           <GithubMark />
           Sign in with GitHub
         </a>

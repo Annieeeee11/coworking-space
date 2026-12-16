@@ -7,6 +7,8 @@ import { desktopNotify, notifyOn } from "./notify";
 
 export type Pane = "people" | "chat" | "agents" | "activity";
 export type Theme = "light" | "dark";
+/** What the person picked: a theme, or whatever the computer is set to. */
+export type ThemePref = Theme | "system";
 
 export interface Activity {
   id: number;
@@ -81,6 +83,7 @@ interface State {
   paletteOpen: boolean;
   settingsOpen: boolean;
   theme: Theme;
+  themePref: ThemePref;
   mic: boolean;
   cam: boolean;
   mediaError: string | null;
@@ -169,6 +172,7 @@ export const useOffice = create<State>(() => ({
   paletteOpen: false,
   settingsOpen: false,
   theme: "light",
+  themePref: "light",
   mic: false,
   cam: false,
   mediaError: null,
@@ -201,10 +205,16 @@ export const useOffice = create<State>(() => ({
   tileEmotes: {},
 }));
 
-export function setTheme(theme: Theme) {
-  set({ theme });
+let darkQuery: MediaQueryList | null = null;
+
+/** Light, dark, or "system" to follow the computer (and keep following it). */
+export function setTheme(pref: ThemePref) {
+  darkQuery ??= window.matchMedia("(prefers-color-scheme: dark)");
+  const theme: Theme = pref === "system" ? (darkQuery.matches ? "dark" : "light") : pref;
+  set({ theme, themePref: pref });
   document.documentElement.dataset.theme = theme;
-  localStorage.setItem("cw.theme", theme);
+  localStorage.setItem("cw.theme", pref);
+  darkQuery.onchange = pref === "system" ? () => setTheme("system") : null;
 }
 
 const set = useOffice.setState;
