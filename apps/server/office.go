@@ -355,7 +355,7 @@ func (o *Office) ServeReporter(w http.ResponseWriter, r *http.Request) {
 			a.Type = "activity"
 			a.BotID = id + "." + a.BotID
 			a.Owner = rm.owner.Name
-			a.Snippet = "" // other people's message text stays on their machine
+			a.Snippet = "" // reporters send none; drop it anyway in case an older one does
 			o.hub.Broadcast(a)
 		case "result":
 			rm.mu.Lock()

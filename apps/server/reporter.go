@@ -43,6 +43,9 @@ func reporterWSURL(hub string) (string, error) {
 func (r *Reporter) Emit(v any) {
 	switch e := v.(type) {
 	case Activity:
+		// Only who is busy and in what role leaves this machine. The message
+		// text stays here: the hub never shows it, so it never needs it.
+		e.Snippet = ""
 		r.send(e)
 	case map[string]any:
 		if e["type"] == "roster" {

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestOwnerKeys(t *testing.T) {
@@ -220,5 +222,51 @@ func TestPublicReporterToken(t *testing.T) {
 	}
 	if n := run("join-token-0123456789"); n != 1 {
 		t.Errorf("right token: %d agents", n)
+	}
+}
+
+// A reporter sends who is busy and in what role, never the message text.
+func TestReporterKeepsMessageTextLocal(t *testing.T) {
+	got := make(chan map[string]any, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var m map[string]any
+			if conn.ReadJSON(&m) != nil {
+				return
+			}
+			got <- m
+		}
+	}))
+	defer srv.Close()
+
+	rep := &Reporter{HubURL: srv.URL, Name: "alice", Key: "alice-key-0123456789", Sender: &fakeSender{}}
+	rep.views = func() []BotView { return []BotView{{ID: "s-1", Name: "Pixel"}} }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go rep.Run(ctx)
+
+	next := func() map[string]any {
+		select {
+		case m := <-got:
+			return m
+		case <-time.After(3 * time.Second):
+			t.Fatal("reporter sent nothing")
+			return nil
+		}
+	}
+	for next()["type"] != "roster" { // hello, then the roster: now it's connected
+	}
+	rep.Emit(Activity{Type: "activity", BotID: "s-1", Role: "user", Roles: []string{"user"}, Snippet: "deploy with key sk-123", Count: 1})
+	m := next()
+	if m["type"] != "activity" || m["role"] != "user" || m["botId"] != "s-1" {
+		t.Fatalf("activity = %v", m)
+	}
+	if s, _ := m["snippet"].(string); s != "" {
+		t.Errorf("message text left the machine: %q", s)
 	}
 }
