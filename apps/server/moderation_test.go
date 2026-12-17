@@ -195,9 +195,26 @@ func TestHandsAndTimer(t *testing.T) {
 	if r["timer"] == nil {
 		t.Fatalf("walking in should show the running timer: %v", r)
 	}
+	if tm["byId"] != ana.self {
+		t.Fatalf("timer should say who started it: %v", tm)
+	}
+	// ben can't stop or replace ana's running timer; ana can (the first
+	// timer message ana sees is her own stop, so ben's did nothing)
 	ben.send(map[string]any{"type": "timer", "seconds": 0})
-	if m := ana.until("timer"); m["timer"] != nil {
-		t.Fatalf("stopped timer = %v", m)
+	ben.send(map[string]any{"type": "timer", "seconds": 60})
+	ana.send(map[string]any{"type": "timer", "seconds": 0})
+	if m := ana.until("timer"); m["timer"] != nil || m["by"] != "ana" {
+		t.Fatalf("after ben's tries and ana's stop: %v", m)
+	}
+	// an admin can stop anyone's
+	ana.send(map[string]any{"type": "timer", "seconds": 300})
+	ana.until("timer")
+	boss := dialHub(t, srv.URL)
+	boss.send(map[string]any{"type": "join", "name": "boss", "key": "hostkey", "x": 50, "y": 150})
+	boss.until("room")
+	boss.send(map[string]any{"type": "timer", "seconds": 0})
+	if m := ana.until("timer"); m["timer"] != nil || m["by"] != "boss" {
+		t.Fatalf("admin stop: %v", m)
 	}
 
 	// leaving the room lowers your hand

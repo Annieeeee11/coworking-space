@@ -409,3 +409,23 @@ func TestPeopleBroadcastsAreBatched(t *testing.T) {
 		}
 	}
 }
+
+// Nobody can pass as someone else: a taken or reserved name gets a number.
+func TestNamesAreProtected(t *testing.T) {
+	h, srv := newModOffice(t) // the host's key is "hostkey", owner name "boss"
+	h.owners = func() []Owner { return []Owner{{ID: "host", Name: "boss"}, {ID: "t1", Name: "alice"}} }
+	h.Admins["annie"] = true
+	joinAs(t, srv, "Ben", "")
+	joinAs(t, srv, "ben", "")         // someone already goes by it
+	joinAs(t, srv, "BOSS", "")        // the host's name
+	joinAs(t, srv, "annie", "")       // an admin's login
+	joinAs(t, srv, "boss", "hostkey") // the host themself keeps it
+	for _, want := range []string{"Ben", "ben 2", "BOSS 2", "annie 2", "boss"} {
+		if personNamed(h, want).ID == "" {
+			t.Errorf("nobody named %q; people: %v", want, h.People())
+		}
+	}
+	if p := personNamed(h, "boss"); !p.Admin {
+		t.Error("the real host should be the one called boss")
+	}
+}

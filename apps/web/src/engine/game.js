@@ -1112,6 +1112,8 @@ function reconcilePeople(list) {
   for (const id of [...people.keys()]) if (!seen.has(id)) people.delete(id);
   const mine = list.find((p) => p.id === selfId);
   myLogin = (mine && mine.login) || '';
+  // the office may have given us "name 2" (someone else has that name): show what everyone sees
+  if (mine && me && mine.name && mine.name !== me.name) { me.name = mine.name; publishMe(); }
   if (mine) { myHand = mine.hand || 0; mySpot = !!mine.spot; const k = [myHand, !!mine.muted, !!mine.admin, mySpot].join(); if (k !== lastMineKey) { lastMineKey = k; ui.setMine && ui.setMine({ hand: myHand, muted: !!mine.muted, admin: !!mine.admin, spot: mySpot }); } }
   const logins = new Set(list.filter((p) => p.login).map((p) => p.login.toLowerCase()));
   if ([...logins].join() !== [...presentLogins].join()) { presentLogins = logins; if (lastRepo) setRepo(lastRepo); }

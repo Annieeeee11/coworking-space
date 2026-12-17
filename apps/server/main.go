@@ -203,6 +203,8 @@ func main() {
 		log.Printf("sign in with GitHub: on")
 		if os.Getenv("SESSION_SECRET") == "" {
 			log.Printf("SESSION_SECRET is not set: people will be signed out whenever the server restarts")
+		} else if hub.Auth.WeakSecret {
+			log.Printf("SESSION_SECRET is shorter than %d characters, so it isn't used (it could be guessed): set a long random one, or people will be signed out whenever the server restarts", minSecret)
 		}
 	}
 	allowOrigin(*devOrigin)

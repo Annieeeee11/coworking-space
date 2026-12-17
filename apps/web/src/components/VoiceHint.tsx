@@ -102,6 +102,8 @@ const mmss = (ms: number) => {
 function TimerPill() {
   const timer = useOffice((s) => s.timer);
   const game = useOffice((s) => s.game);
+  // only whoever started it (or an admin) can stop it early; the office says so too
+  const mayStop = useOffice((s) => !!s.timer && (s.admin || !s.timer.byId || s.timer.byId === s.me?.id));
   const [now, setNow] = useState(() => Date.now());
   const done = useRef<number | null>(null);
   useEffect(() => {
@@ -123,7 +125,7 @@ function TimerPill() {
       icon={<Timer size={14} />}
       tone={left < 60_000 ? "text-danger" : "text-accent"}
       text={`${mmss(left)} left${timer.by ? ` · ${timer.by}'s timer` : ""}`}
-      action={{ label: "Stop", run: () => game?.startTimer(0) }}
+      action={mayStop ? { label: "Stop", run: () => game?.startTimer(0) } : null}
     />
   );
 }

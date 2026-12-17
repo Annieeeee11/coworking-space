@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -208,5 +210,52 @@ func TestProfilesSurviveRestart(t *testing.T) {
 	}
 	if _, ok := h2.profiles.Get("gh:nobody"); ok {
 		t.Fatal("unknown profile found")
+	}
+}
+
+// Signing out turns the cookie off on the server, so a copy stops working.
+func TestSignOutRevokes(t *testing.T) {
+	_, srv := newAuthOffice(t)
+	c := signIn(t, srv)
+	if getMe(t, srv, c)["account"] == nil {
+		t.Fatal("not signed in")
+	}
+	req, _ := http.NewRequest("POST", srv.URL+"/auth/logout", nil)
+	req.Header.Set("Origin", srv.URL)
+	req.AddCookie(c)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("logout: %v %v", err, res)
+	}
+	if getMe(t, srv, c)["account"] != nil {
+		t.Fatal("a copy of the cookie still works after signing out")
+	}
+	if c2 := signIn(t, srv); getMe(t, srv, c2)["account"] == nil {
+		t.Fatal("signing in again should work")
+	}
+}
+
+// A short SESSION_SECRET isn't used: it could be guessed from a cookie.
+func TestShortSessionSecret(t *testing.T) {
+	a, b := NewAuth("cid", "sec", "short", NewProfiles()), NewAuth("cid", "sec", "short", NewProfiles())
+	if !a.WeakSecret || a.sign("x") == b.sign("x") {
+		t.Error("a short secret was used as the signing key")
+	}
+	long := strings.Repeat("s", minSecret)
+	c, d := NewAuth("cid", "sec", long, NewProfiles()), NewAuth("cid", "sec", long, NewProfiles())
+	if c.WeakSecret || c.sign("x") != d.sign("x") {
+		t.Error("a long secret should be used as is, so sessions survive restarts")
+	}
+}
+
+// Cookies made before sessions had a random part still sign people in.
+func TestOldSessionCookie(t *testing.T) {
+	a := NewAuth("cid", "sec", strings.Repeat("k", minSecret), NewProfiles())
+	a.profiles.Put(Profile{ID: "gh:1", Login: "x"})
+	payload := base64.RawURLEncoding.EncodeToString([]byte("gh:1|" + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)))
+	req := httptest.NewRequest("GET", "/", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: payload + "." + a.sign(payload)})
+	if p, ok := a.Account(req); !ok || p.Login != "x" {
+		t.Fatal("an existing session cookie was refused")
 	}
 }

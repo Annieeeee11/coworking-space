@@ -463,6 +463,15 @@ and states. The hub only reaches your agents through your own owner key.
   address, so signing out doesn't get around it. Removed members carry no invite pass.
   Mutes and kicks live in memory, so a restart clears them.
 - `--prompts anyone` can't be combined with `--public`.
+- **Names are protected.** Nobody can take a name someone in the office already uses, or
+  the name of the host, a connected teammate or an admin; a clash becomes "name 2".
+- **Teammates' prompt text isn't logged.** `wakes.jsonl` records only the length of a
+  prompt sent to a teammate's agent; prompts to the host's own agents are logged in full,
+  on the host's machine.
+- **Sign-in.** A `SESSION_SECRET` shorter than 32 characters isn't used (a random one is,
+  with a warning). Signing out turns that session off on the server, so a copied cookie
+  stops working.
+- **Room timers.** Only whoever started a running timer, or an admin, can stop it early.
 
 ---
 

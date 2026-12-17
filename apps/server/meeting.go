@@ -6,8 +6,9 @@ import "time"
 
 // RoomTimer is a countdown everyone in a room sees.
 type RoomTimer struct {
-	End int64  `json:"end"` // ms since epoch
-	By  string `json:"by"`  // who started it
+	End  int64  `json:"end"`  // ms since epoch
+	By   string `json:"by"`   // who started it
+	ByID string `json:"byId"` // their person id: only they (or an admin) can stop it early
 }
 
 const timerMax = 2 * 60 * 60 // seconds
@@ -36,9 +37,15 @@ func (h *Hub) setTimer(c *client, seconds int) {
 		h.mu.Unlock()
 		return
 	}
+	// a running countdown belongs to whoever started it (and admins); once
+	// it has run out, anyone in the room may clear it or start another
+	if cur, ok := h.timers[room]; ok && time.Now().UnixMilli() < cur.End && cur.ByID != c.person.ID && !c.admin {
+		h.mu.Unlock()
+		return
+	}
 	var t *RoomTimer
 	if seconds > 0 {
-		v := RoomTimer{End: time.Now().Add(time.Duration(min(seconds, timerMax)) * time.Second).UnixMilli(), By: by}
+		v := RoomTimer{End: time.Now().Add(time.Duration(min(seconds, timerMax)) * time.Second).UnixMilli(), By: by, ByID: c.person.ID}
 		h.timers[room] = v
 		t = &v
 	} else {

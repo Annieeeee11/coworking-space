@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,8 +28,12 @@ import (
 type Auth struct {
 	ClientID, Secret string
 	key              []byte // signs session cookies
+	WeakSecret       bool   // SESSION_SECRET was too short and a random key is used instead
 	profiles         *Profiles
-	client           *http.Client
+
+	revokedMu sync.Mutex
+	revoked   map[string]int64 // signed-out session cookies -> when they'd have run out
+	client    *http.Client
 	// GitHub endpoints, swapped out in tests
 	authorizeURL, tokenURL, userURL string
 }
@@ -39,15 +44,20 @@ const (
 	sessionTTL    = 30 * 24 * time.Hour
 )
 
-// NewAuth sets up sign-in. sessionSecret signs cookies; if it is empty a
-// random one is made, so sessions last only until the server restarts.
+// minSecret is the shortest SESSION_SECRET used as is. A shorter one could be
+// guessed from any session cookie, and then anyone's cookie forged.
+const minSecret = 32
+
+// NewAuth sets up sign-in. sessionSecret signs cookies; if it is empty or too
+// short a random one is made, so sessions last only until the server restarts.
 func NewAuth(clientID, secret, sessionSecret string, profiles *Profiles) *Auth {
 	key := []byte(sessionSecret)
-	if len(key) == 0 {
+	weak := len(key) > 0 && len(key) < minSecret
+	if len(key) < minSecret {
 		key = make([]byte, 32)
 		rand.Read(key)
 	}
-	return &Auth{ClientID: clientID, Secret: secret, key: key, profiles: profiles,
+	return &Auth{ClientID: clientID, Secret: secret, key: key, WeakSecret: weak, profiles: profiles, revoked: map[string]int64{},
 		client:       &http.Client{Timeout: 10 * time.Second},
 		authorizeURL: "https://github.com/login/oauth/authorize",
 		tokenURL:     "https://github.com/login/oauth/access_token",
@@ -65,7 +75,11 @@ func (a *Auth) sign(payload string) string {
 }
 
 func (a *Auth) sessionValue(id string, exp time.Time) string {
-	payload := base64.RawURLEncoding.EncodeToString([]byte(id + "|" + strconv.FormatInt(exp.Unix(), 10)))
+	// a random part makes every sign-in a cookie of its own, so signing out
+	// (which revokes that cookie) never catches a later sign-in
+	nonce := make([]byte, 8)
+	rand.Read(nonce)
+	payload := base64.RawURLEncoding.EncodeToString([]byte(id + "|" + strconv.FormatInt(exp.Unix(), 10) + "|" + hex.EncodeToString(nonce)))
 	return payload + "." + a.sign(payload)
 }
 
@@ -86,10 +100,20 @@ func (a *Auth) accountID(r *http.Request) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	id, expS, ok := strings.Cut(string(raw), "|")
-	exp, err := strconv.ParseInt(expS, 10, 64)
-	if !ok || err != nil || time.Now().Unix() > exp || id == "" {
+	parts := strings.Split(string(raw), "|") // id|exp, or id|exp|nonce
+	if len(parts) != 2 && len(parts) != 3 {
 		return "", false
+	}
+	id := parts[0]
+	exp, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || time.Now().Unix() > exp || id == "" {
+		return "", false
+	}
+	a.revokedMu.Lock()
+	_, out := a.revoked[c.Value]
+	a.revokedMu.Unlock()
+	if out {
+		return "", false // signed out: a copy of the cookie no longer works
 	}
 	return id, true
 }
@@ -230,6 +254,11 @@ func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "use POST from the office", http.StatusMethodNotAllowed)
 		return
 	}
+	if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
+		if _, ok := a.accountID(r); ok {
+			a.revoke(c.Value)
+		}
+	}
 	a.setCookie(w, r, sessionCookie, "", "/", -1)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -242,4 +271,29 @@ func (a *Auth) me(w http.ResponseWriter, r *http.Request) {
 		out["account"] = map[string]any{"id": p.ID, "login": p.Login, "avatar": p.Avatar, "name": p.Name, "look": p.Look}
 	}
 	writeJSON(w, 200, out)
+}
+
+// revoke turns a session cookie off for good (until the server restarts),
+// so a copy taken before signing out stops working. Entries go once the
+// cookie would have run out anyway.
+func (a *Auth) revoke(value string) {
+	exp := time.Now().Add(sessionTTL).Unix()
+	if payload, _, ok := strings.Cut(value, "."); ok {
+		if raw, err := base64.RawURLEncoding.DecodeString(payload); err == nil {
+			if parts := strings.Split(string(raw), "|"); len(parts) >= 2 {
+				if n, err := strconv.ParseInt(parts[1], 10, 64); err == nil {
+					exp = n
+				}
+			}
+		}
+	}
+	now := time.Now().Unix()
+	a.revokedMu.Lock()
+	defer a.revokedMu.Unlock()
+	for v, until := range a.revoked {
+		if until < now {
+			delete(a.revoked, v)
+		}
+	}
+	a.revoked[value] = exp
 }

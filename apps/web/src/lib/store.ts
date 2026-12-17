@@ -114,7 +114,7 @@ interface State {
   gated: { signIn: boolean; badInvite: boolean } | null; // members only, and we're not let in
   access: Access | null; // admins: who may come in
   membersOnly: boolean; // only members may come in
-  timer: { end: number; by: string } | null; // my room's countdown
+  timer: { end: number; by: string; byId?: string } | null; // my room's countdown
   announcement: { name: string; text: string; id: number } | null;
   kicked: { by: string; minutes: number } | null;
   blocked: Blocked[];
@@ -581,7 +581,7 @@ export const uiBridge = {
   },
   modNote: (text: string) => toast({ title: text }, 4000),
   // ---- meetings
-  setTimer: (timer: { end: number; by: string } | null) => set({ timer }),
+  setTimer: (timer: { end: number; by: string; byId?: string } | null) => set({ timer }),
   emote: (id: string, e: string) => {
     const tag = Date.now() + Math.random();
     set((s) => ({ tileEmotes: { ...s.tileEmotes, [id]: { e, id: tag } } }));

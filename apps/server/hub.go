@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net"
 	"net/http"
@@ -671,7 +672,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				x, y = 241, 108
 			}
 			admin := h.isAdmin(c, msg.Key, ip)
+			reserved := h.reservedNames(msg.Key, ip, admin)
 			h.mu.Lock()
+			name = h.freeName(c, name, reserved)
 			if !admin && h.banned(c.banKey) {
 				h.mu.Unlock()
 				h.sendTo(c, map[string]any{"type": "kicked", "minutes": int(kickFor.Minutes())})
@@ -794,3 +797,61 @@ const (
 	idleFor            = 70 * time.Second
 	maxRememberedDesks = 2000 // names whose desk we remember; past that, new names still get a free desk
 )
+
+// reservedNames are names a visitor may not take because they belong to
+// someone else: the office's owners (the host and teammates whose agents are
+// here) and the admins listed by login. Your own owner name stays yours
+// (your personal link proves it), and admins may use any of them.
+func (h *Hub) reservedNames(key string, ip net.IP, admin bool) map[string]bool {
+	out := map[string]bool{}
+	if admin {
+		return out
+	}
+	mine := ""
+	if h.resolve != nil {
+		if o, ok := h.resolve(strings.TrimSpace(key), ip); ok {
+			mine = strings.ToLower(o.Name)
+		}
+	}
+	if h.owners != nil {
+		for _, o := range h.owners() {
+			if n := strings.ToLower(o.Name); n != "" && n != mine {
+				out[n] = true
+			}
+		}
+	}
+	for login := range h.Admins {
+		if login != mine {
+			out[strings.ToLower(login)] = true
+		}
+	}
+	return out
+}
+
+// freeName is name, or "name 2", "name 3"… when it's reserved or someone else
+// in the office already goes by it (any letter case), so nobody can pass as
+// someone else, or take over their reactions and blocks. Runs with h.mu held.
+func (h *Hub) freeName(c *client, name string, reserved map[string]bool) string {
+	taken := func(n string) bool {
+		l := strings.ToLower(n)
+		if reserved[l] {
+			return true
+		}
+		for x := range h.clients {
+			if x != c && x.joined && strings.ToLower(x.person.Name) == l {
+				return true
+			}
+		}
+		return false
+	}
+	if !taken(name) {
+		return name
+	}
+	for i := 2; ; i++ {
+		suffix := fmt.Sprintf(" %d", i)
+		n := clipRunes(name, 20-len(suffix)) + suffix
+		if !taken(n) {
+			return n
+		}
+	}
+}

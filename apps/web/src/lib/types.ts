@@ -143,7 +143,7 @@ export interface UI {
   chatDeleted(channel: string, id: string): void;
   announce(name: string, text: string): void;
   modNote(text: string): void;
-  setTimer(timer: { end: number; by: string } | null, by: string): void;
+  setTimer(timer: { end: number; by: string; byId?: string } | null, by: string): void;
   emote(id: string, e: string): void;
   setMapCount(n: number): void;
   editorSelected(o: { id: string; kind: string; label: string; text: string } | null): void;

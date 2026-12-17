@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -130,5 +131,25 @@ func TestConnectionsPerAddress(t *testing.T) {
 	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if err := conn.ReadJSON(&m); err != nil || m["type"] != "error" {
 		t.Fatalf("connection %d got %v (%v)", maxConnsPerAddress+1, m, err)
+	}
+}
+
+// The office's send log keeps a teammate's prompt text off the server.
+func TestWakeLogKeepsTeammatesTextOff(t *testing.T) {
+	office := NewOffice(Owner{ID: "host1", Name: "vaanya"}, "owner", NewHub(), emptyRoster{}, nil)
+	log := t.TempDir() + "/wakes.jsonl"
+	p := &PromptHandler{Office: office, WakeLog: log}
+	p.logWake(BotView{ID: "a", Name: "Juno", OwnerID: "host1"}, "my own prompt", "vaanya", nil)
+	p.logWake(BotView{ID: "t1.s-1", Name: "Pixel", OwnerID: "t1"}, "alice's secret plan", "alice", nil)
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if strings.Contains(s, "secret plan") {
+		t.Errorf("a teammate's prompt text was logged: %s", s)
+	}
+	if !strings.Contains(s, `"chars":19`) || !strings.Contains(s, "my own prompt") {
+		t.Errorf("log = %s", s)
 	}
 }

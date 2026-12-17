@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Sender delivers a prompt to an AO session.
@@ -217,7 +218,13 @@ func (p *PromptHandler) logWake(b BotView, prompt, from string, err error) {
 	if p.WakeLog == "" {
 		return
 	}
-	rec := map[string]any{"ts": time.Now().UTC().Format(time.RFC3339), "id": b.ID, "name": b.Name, "prompt": prompt, "from": from, "ok": err == nil}
+	rec := map[string]any{"ts": time.Now().UTC().Format(time.RFC3339), "id": b.ID, "name": b.Name, "from": from, "ok": err == nil}
+	if p.Office != nil && b.OwnerID != "" && b.OwnerID != p.Office.Host.ID {
+		// a teammate's agent: the text is theirs and stays on their machine
+		rec["chars"] = utf8.RuneCountInString(prompt)
+	} else {
+		rec["prompt"] = prompt
+	}
 	if err != nil {
 		rec["error"] = err.Error()
 	}
