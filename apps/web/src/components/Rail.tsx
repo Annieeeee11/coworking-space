@@ -1,11 +1,11 @@
 "use client";
 
 import clsx from "clsx";
-import { Bell, Bot, CircleHelp, Map as MapIcon, MessageSquare, PencilRuler, Search, Settings, Users } from "lucide-react";
+import { Bell, Bot, CircleHelp, Map as MapIcon, MessageSquare, PanelLeftClose, PanelLeftOpen, PencilRuler, Search, Settings, Users } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { feltOf, paletteFor } from "./Crayon";
 import { PlushFur, PlushStitch } from "./plush/plush";
-import { openEditor, openSettings, togglePane, totalUnread, useOffice, type Pane } from "@/lib/store";
+import { openEditor, openSettings, togglePane, toggleSide, totalUnread, useOffice, type Pane } from "@/lib/store";
 import { Badge } from "./ui";
 
 // The left icon rail: one button per panel, plus search, map and settings.
@@ -19,6 +19,7 @@ export function Rail() {
   const mode = useOffice((s) => s.mode);
   const admin = useOffice((s) => s.admin);
   const editing = useOffice((s) => s.editor.open);
+  const sideOpen = useOffice((s) => s.sideOpen);
 
   // an open pane's button takes that pane's felt colour (violet with the art off)
   const tintOf = (id: Pane) => {
@@ -44,6 +45,9 @@ export function Rail() {
         </PlushStitch>
         <span className={clsx("absolute -top-0.5 -right-0.5 size-2.5 rounded-full ring-2 ring-panel", mode === "demo" ? "bg-amber" : mode ? "bg-ok" : "bg-faint")} />
       </div>
+      <RailButton label={sideOpen ? "Hide panel" : "Show panel"} onClick={toggleSide}>
+        {sideOpen ? <PanelLeftClose size={20} /> : <PanelLeftOpen size={20} />}
+      </RailButton>
       <RailButton label="Find anything (⌘K)" onClick={() => useOffice.setState({ paletteOpen: true })}>
         <Search size={20} />
       </RailButton>
@@ -60,7 +64,8 @@ export function Rail() {
           <PencilRuler size={20} />
         </RailButton>
       )}
-      <div className="flex-1" />
+      {/* empty rail: a click here brings the panel back (the button above does it for keyboards) */}
+      <div className={clsx("w-full flex-1", !sideOpen && "cursor-pointer")} aria-hidden onClick={() => !sideOpen && toggleSide()} />
       <RailButton label="Shortcuts (?)" onClick={() => useOffice.setState({ helpOpen: true })}>
         <CircleHelp size={20} />
       </RailButton>

@@ -262,6 +262,12 @@ export function togglePane(pane: Pane) {
 export function closeSide() {
   set({ sideOpen: false });
 }
+/** Show the side panel again on the pane it last had, or hide it. */
+export function toggleSide() {
+  const s = get();
+  if (s.sideOpen) closeSide();
+  else showPane(s.pane);
+}
 export function openChat(tab?: string) {
   if (tab) switchTab(tab);
   showPane("chat");
