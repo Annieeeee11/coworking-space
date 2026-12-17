@@ -326,8 +326,43 @@ func TestDesksMediaAndRTC(t *testing.T) {
 		t.Fatalf("rtc relay: %v", r)
 	}
 
+	// across the map, a call offer is dropped; a hang-up still gets through
+	// (the bye arriving first shows the offer never did)
+	a.send(map[string]any{"type": "move", "x": 40.0, "y": 40.0, "dir": "down"})
+	b.match("pos", func(m map[string]any) bool { return m["id"] == a.self && m["x"] == 40.0 })
+	time.Sleep(50 * time.Millisecond)
+	a.send(map[string]any{"type": "rtc", "to": b.self, "data": map[string]any{"sdp": "far"}})
+	a.send(map[string]any{"type": "rtc", "to": b.self, "data": map[string]any{"bye": true}})
+	if r := b.until("rtc"); r["data"].(map[string]any)["bye"] != true {
+		t.Fatalf("a far-away offer was relayed: %v", r)
+	}
+
 	// a returning name gets the same desk back
 	if d := h.deskOf["ben"]; d != 1 {
 		t.Fatalf("ben's desk = %d", d)
+	}
+}
+
+func TestMayCall(t *testing.T) {
+	near := Person{X: 100, Y: 100}
+	cases := []struct {
+		name string
+		a, b Person
+		want bool
+	}{
+		{"close in the open office", near, Person{X: 150, Y: 100}, true},
+		{"far in the open office", near, Person{X: 600, Y: 100}, false},
+		{"same room, far apart", Person{Room: "lounge"}, Person{Room: "lounge", X: 900}, true},
+		{"one inside a room, one at its door", Person{Room: "huddle-a", X: 100, Y: 100}, Person{X: 105, Y: 100}, false},
+		{"different rooms", Person{Room: "lounge"}, Person{Room: "huddle-a"}, false},
+		{"spotlit reaches anyone", Person{Spot: true}, Person{Room: "lounge", X: 900}, true},
+	}
+	for _, c := range cases {
+		if got := mayCall(c.a, c.b); got != c.want {
+			t.Errorf("%s: mayCall = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if !isHangUp(json.RawMessage(`{"bye":true}`)) || isHangUp(json.RawMessage(`{"sdp":{"type":"offer"}}`)) {
+		t.Error("isHangUp")
 	}
 }

@@ -28,10 +28,17 @@ type Owner struct {
 	Name string `json:"name"`
 }
 
-// OwnerID derives a short public id from a secret owner key.
+// OwnerID derives a short public id from a secret owner key. It names an
+// owner and is sent to every browser, so it proves nothing: it is short
+// enough to match by brute force. Authority comes from keyHash.
 func OwnerID(key string) string {
-	sum := sha256.Sum256([]byte("coworking-space:" + key))
+	sum := keyHash(key)
 	return hex.EncodeToString(sum[:])[:10]
+}
+
+// keyHash is the full fingerprint of an owner key, kept only on the server.
+func keyHash(key string) [32]byte {
+	return sha256.Sum256([]byte("coworking-space:" + key))
 }
 
 // LoadOrCreateKey reads an owner key file, creating it (mode 600) if missing.
@@ -88,6 +95,13 @@ type Office struct {
 	mu       sync.Mutex
 	remotes  map[string]*remote // by owner id
 
+	// hostKey and keys are the full fingerprints that prove ownership: the
+	// host's own, and each teammate's from the first reporter that brought
+	// it (kept after it leaves, so nobody else can take that id meanwhile).
+	hostKey [32]byte
+	hasHost bool
+	keys    map[string][32]byte // by owner id
+
 	// Public: the office is reachable from the internet (a cloud host, a
 	// tunnel or a proxy). Then "this machine" proves nothing, because proxied
 	// visitors look local, so ownership comes only from personal links, and
@@ -120,7 +134,38 @@ type localRoster interface {
 }
 
 func NewOffice(host Owner, policy string, hub *Hub, local localRoster, localSnd Sender) *Office {
-	return &Office{Host: host, Policy: policy, hub: hub, local: local, localSnd: localSnd, remotes: map[string]*remote{}}
+	return &Office{Host: host, Policy: policy, hub: hub, local: local, localSnd: localSnd, remotes: map[string]*remote{}, keys: map[string][32]byte{}}
+}
+
+// SetHostKey lets the host's own personal link prove it is the host.
+func (o *Office) SetHostKey(key string) {
+	o.hostKey, o.hasHost = keyHash(key), true
+}
+
+// owns reports whether key is the real key of owner id: the full fingerprint
+// must match one this office already holds for that id, compared in constant
+// time. A key that only shares the short public id fails.
+func (o *Office) owns(id, key string) bool {
+	if key == "" || id == "" || OwnerID(key) != id {
+		return false
+	}
+	got := keyHash(key)
+	var want [32]byte
+	if id == o.Host.ID {
+		if !o.hasHost {
+			return false
+		}
+		want = o.hostKey
+	} else {
+		o.mu.Lock()
+		k, ok := o.keys[id]
+		o.mu.Unlock()
+		if !ok {
+			return false
+		}
+		want = k
+	}
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
 }
 
 // Views is the merged roster: host agents keep their ids, remote agents are
@@ -221,7 +266,7 @@ func (o *Office) CanMessage(bot BotView, key string, ip net.IP) bool {
 	if bot.OwnerID == o.Host.ID && o.trustLoopback(ip) {
 		return true
 	}
-	return key != "" && OwnerID(key) == bot.OwnerID
+	return o.owns(bot.OwnerID, key)
 }
 
 // Resolve tells a browser which owner it is, from its key or from being on
@@ -230,12 +275,24 @@ func (o *Office) Resolve(key string, ip net.IP) (Owner, bool) {
 	if key != "" {
 		id := OwnerID(key)
 		if id == o.Host.ID {
-			return o.Host, true
+			if o.owns(id, key) {
+				return o.Host, true
+			}
+			return Owner{}, false
+		}
+		if o.owns(id, key) {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if r := o.remotes[id]; r != nil {
+				return r.owner, true
+			}
+			return Owner{ID: id}, true // their reporter is away for now
 		}
 		o.mu.Lock()
-		defer o.mu.Unlock()
-		if r := o.remotes[id]; r != nil {
-			return r.owner, true
+		_, claimed := o.keys[id]
+		o.mu.Unlock()
+		if claimed {
+			return Owner{}, false // someone else's id, not their key
 		}
 		return Owner{ID: id}, true // their reporter may connect later
 	}
@@ -303,6 +360,16 @@ func (o *Office) ServeReporter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o.mu.Lock()
+	if k, ok := o.keys[id]; ok {
+		got := keyHash(hello.Key)
+		if subtle.ConstantTimeCompare(got[:], k[:]) != 1 {
+			o.mu.Unlock()
+			conn.WriteJSON(map[string]any{"type": "error", "error": "another teammate already uses that id; use a different --key-file"})
+			return
+		}
+	} else {
+		o.keys[id] = keyHash(hello.Key)
+	}
 	if old := o.remotes[id]; old != nil {
 		old.conn.Close() // a reconnect replaces the old link
 	}

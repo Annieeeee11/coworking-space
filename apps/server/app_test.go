@@ -412,10 +412,12 @@ func TestPromptHandler(t *testing.T) {
 	wake := filepath.Join(t.TempDir(), "wakes.jsonl")
 	hostKey := "host-key-0123456789"
 	office := NewOffice(Owner{ID: OwnerID(hostKey), Name: "vaanya"}, "owner", NewHub(), fakeLocal{map[string]Bot{"a": {ID: "a", Name: "Juno"}}}, fs)
+	office.SetHostKey(hostKey)
 	h := &PromptHandler{Office: office, Hub: NewHub(), WakeLog: wake}
 	post := func(remote, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/prompt", strings.NewReader(body))
 		req.RemoteAddr = remote
+		req.Host = "localhost:8040" // a browser on this machine names localhost
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, req)
 		return rr

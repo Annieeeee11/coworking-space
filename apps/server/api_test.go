@@ -15,6 +15,7 @@ func newAPITest(t *testing.T, hostKey string) (*Hub, *API, string) {
 	t.Helper()
 	h := NewHub()
 	office := NewOffice(Owner{ID: OwnerID(hostKey), Name: "vaanya"}, "owner", h, fakeLocal{map[string]Bot{"a": {ID: "a", Name: "Juno"}}}, &fakeSender{})
+	office.SetHostKey(hostKey)
 	h.resolve = office.Resolve
 	srv := httptest.NewServer(http.HandlerFunc(h.ServeWS))
 	t.Cleanup(srv.Close)
@@ -24,6 +25,7 @@ func newAPITest(t *testing.T, hostKey string) (*Hub, *API, string) {
 func apiCall(a *API, method, target, remote, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	req.RemoteAddr = remote
+	req.Host = "localhost:8040" // a browser on this machine names localhost
 	rr := httptest.NewRecorder()
 	if strings.HasPrefix(target, "/api/people") {
 		a.People(rr, req)

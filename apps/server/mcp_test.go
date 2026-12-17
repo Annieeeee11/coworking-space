@@ -18,6 +18,7 @@ func mcpOffice(t *testing.T, hostKey string) (*Hub, *fakeSender, string) {
 	fs := &fakeSender{}
 	office := NewOffice(Owner{ID: OwnerID(hostKey), Name: "vaanya"}, "owner", h,
 		fakeLocal{map[string]Bot{"a": {ID: "a", Name: "Juno", Task: "fix the login bug", State: "working"}, "b": {ID: "b", Name: "Pico"}}}, fs)
+	office.SetHostKey(hostKey)
 	h.resolve = office.Resolve
 	api := &API{Hub: h, Office: office}
 	mux := http.NewServeMux()

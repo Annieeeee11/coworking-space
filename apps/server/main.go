@@ -157,6 +157,7 @@ func main() {
 		local = w
 	}
 	office = NewOffice(Owner{ID: OwnerID(key), Name: clipRunes(*name, 16)}, *prompts, hub, local, sender)
+	office.SetHostKey(key)
 	office.Public, office.JoinToken = *public, *joinToken
 	hub.roster, hub.owners, hub.resolve = office.Views, office.Owners, office.Resolve
 	hub.HostID = office.Host.ID
@@ -206,11 +207,11 @@ func main() {
 		writeJSON(rw, 200, map[string]any{"bots": office.Views(), "owners": office.Owners(), "people": hub.People()})
 	}))
 	mux.Handle("/avatars/", &AvatarHandler{Dir: filepath.Join(*data, "avatars")})
-	mux.Handle("/api/prompt", hub.Gate((&PromptHandler{Office: office, Hub: hub, AllowAny: *allowAny || *public, WakeLog: "wakes.jsonl"}).ServeHTTP))
+	mux.Handle("/api/prompt", writesFromOffice(hub.Gate((&PromptHandler{Office: office, Hub: hub, AllowAny: *allowAny || *public, WakeLog: "wakes.jsonl"}).ServeHTTP)))
 	api := &API{Hub: hub, Office: office, AllowAny: *allowAny || *public}
 	mux.HandleFunc("/api/people", hub.Gate(api.People))
-	mux.HandleFunc("/api/chat", hub.Gate(api.Chat))
-	mux.HandleFunc("/api/enter", hub.Enter)
+	mux.HandleFunc("/api/chat", writesFromOffice(hub.Gate(api.Chat)))
+	mux.HandleFunc("/api/enter", writesFromOffice(hub.Enter))
 	hub.Auth.Routes(mux)
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte("ok")) })
 

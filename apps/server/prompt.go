@@ -114,12 +114,41 @@ func mustCIDR(s string) *net.IPNet {
 	return n
 }
 
-func remoteIP(r *http.Request) net.IP {
+// peerIP is the address the connection came from.
+func peerIP(r *http.Request) net.IP {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	return net.ParseIP(host)
+}
+
+// remoteIP is the caller's address for deciding trust. A loopback connection
+// that asks for some other host name isn't this machine's own browser: it is
+// a web page that re-pointed its domain at 127.0.0.1 (DNS rebinding), or a
+// tunnel or proxy on this machine passing visitors along. Either way it gets
+// no address, so no trust as "this machine".
+func remoteIP(r *http.Request) net.IP {
+	ip := peerIP(r)
+	if ip != nil && ip.IsLoopback() && !localHostName(r.Host) {
+		return nil
+	}
+	return ip
+}
+
+// localHostName reports whether a Host header names this machine:
+// localhost, a .localhost name, or a loopback address.
+func localHostName(hostport string) bool {
+	h := hostport
+	if host, _, err := net.SplitHostPort(hostport); err == nil {
+		h = host
+	}
+	h = strings.ToLower(strings.Trim(h, "[]"))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // Allowed reports whether a client address may send prompts.

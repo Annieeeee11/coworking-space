@@ -125,15 +125,31 @@ function close(id: string, tell = false) {
 async function onSignal(from: string, raw: unknown) {
   const data = raw as Signal;
   if (!data || typeof data !== "object") return;
-  if (data.bye) return close(from);
+  if (data.bye) {
+    close(from);
+    // they hung up before seeing us nearby (positions arrive a little late):
+    // if we still want this call, offer once more in a moment
+    if (selfId() < from && get().nearby.includes(from) && !retried.has(from)) {
+      retried.add(from);
+      setTimeout(() => get().nearby.includes(from) && connect(from).catch(() => close(from)), 1500);
+    }
+    return;
+  }
   let p = peers.get(from);
   if (data.sdp) {
     if (data.sdp.type === "offer") {
-      // Focus may have started since they called: turn it down
-      if (get().game && !get().game!.canHear(from)) {
-        if (p) close(from);
+      // Answer only someone you could hear: near you, in your room, or
+      // spotlit. Our mic, camera and screen go into the answer, so an offer
+      // from anyone else is turned down. Their position may lag a moment
+      // behind the offer, so give it a short grace first.
+      const near = () => get().nearby.includes(from);
+      if (!near()) await until(near, 1500);
+      // Focus or a block may have started since they called: turn it down too
+      if (!near() || (get().game && !get().game!.canHear(from))) {
+        if (peers.get(from)) close(from);
         return send(from, { bye: true });
       }
+      p = peers.get(from);
       if (p && p.pc.signalingState !== "stable") close(from); // a crossed offer: start over
       p = peers.get(from) ?? newPeer(from);
       await p.pc.setRemoteDescription(data.sdp);
@@ -162,8 +178,21 @@ function onGains(next: Record<string, number>) {
   for (const p of peers.values()) p.audio.volume = volumeOf(p.id);
 }
 
+// who we offered to again after a hang-up, so a refusal doesn't loop
+const retried = new Set<string>();
+
+/** Waits until ok() holds or ms pass, checking every 100 ms. */
+function until(ok: () => boolean, ms: number) {
+  return new Promise<void>((done) => {
+    const end = Date.now() + ms;
+    const tick = () => (ok() || Date.now() >= end ? done() : setTimeout(tick, 100));
+    tick();
+  });
+}
+
 function onNearby(ids: string[]) {
   const want = new Set(ids);
+  for (const id of [...retried]) if (!want.has(id)) retried.delete(id);
   for (const id of [...peers.keys()]) if (!want.has(id)) close(id, true);
   for (const id of ids) connect(id).catch(() => close(id));
 }

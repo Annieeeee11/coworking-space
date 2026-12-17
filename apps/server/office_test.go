@@ -38,6 +38,7 @@ func TestReporterRoundTrip(t *testing.T) {
 	hostSnd := &fakeSender{}
 	hub := NewHub()
 	office := NewOffice(Owner{ID: OwnerID(hostKey), Name: "vaanya"}, "owner", hub, fakeLocal{map[string]Bot{"h1": {ID: "h1", Name: "Juno"}}}, hostSnd)
+	office.SetHostKey(hostKey)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/reporter", office.ServeReporter)
 	mux.Handle("/api/prompt", &PromptHandler{Office: office, Hub: hub})
@@ -136,6 +137,7 @@ func TestReporterURL(t *testing.T) {
 
 func TestResolve(t *testing.T) {
 	o := NewOffice(Owner{ID: OwnerID("host-key-0123456789"), Name: "vaanya"}, "owner", NewHub(), fakeLocal{}, &fakeSender{})
+	o.SetHostKey("host-key-0123456789")
 	if who, ok := o.Resolve("", parseIP("127.0.0.1")); !ok || who.Name != "vaanya" {
 		t.Errorf("loopback = %+v %v", who, ok)
 	}
@@ -171,6 +173,7 @@ func TestCleanChat(t *testing.T) {
 func TestPublicMode(t *testing.T) {
 	hostKey := "host-key-0123456789"
 	o := NewOffice(Owner{ID: OwnerID(hostKey), Name: "vaanya"}, "owner", NewHub(), fakeLocal{map[string]Bot{"a": {ID: "a", Name: "Juno"}}}, &fakeSender{})
+	o.SetHostKey(hostKey)
 	o.Public, o.JoinToken = true, "join-token-0123456789"
 	bot := o.Views()[0]
 	lo := parseIP("127.0.0.1")
@@ -198,6 +201,7 @@ func TestPublicMode(t *testing.T) {
 func TestPublicReporterToken(t *testing.T) {
 	hub := NewHub()
 	o := NewOffice(Owner{ID: OwnerID("host-key-0123456789"), Name: "host"}, "owner", hub, emptyRoster{}, nil)
+	o.SetHostKey("host-key-0123456789")
 	o.Public, o.JoinToken = true, "join-token-0123456789"
 	srv := httptest.NewServer(http.HandlerFunc(o.ServeReporter))
 	defer srv.Close()
@@ -268,5 +272,59 @@ func TestReporterKeepsMessageTextLocal(t *testing.T) {
 	}
 	if s, _ := m["snippet"].(string); s != "" {
 		t.Errorf("message text left the machine: %q", s)
+	}
+}
+
+// A key that only matches an owner's short public id is not their key: it
+// can't message their agents, act as the host, or take over their reporter.
+// (A real match takes brute force; here the office holds a different full
+// fingerprint for the id, which is what a forged key looks like.)
+func TestShortIDIsNotAKey(t *testing.T) {
+	forged := "forged-key-0123456789"
+	id := OwnerID(forged)
+
+	// pretend the forged key shares the host's short id
+	o := NewOffice(Owner{ID: id, Name: "vaanya"}, "owner", NewHub(), fakeLocal{map[string]Bot{"a": {ID: "a", Name: "Juno"}}}, &fakeSender{})
+	o.Public = true
+	o.SetHostKey("the-real-host-key-0123")
+	if o.CanMessage(BotView{ID: "a", OwnerID: id}, forged, nil) {
+		t.Error("forged key messaged the host's agent")
+	}
+	if _, ok := o.Resolve(forged, nil); ok {
+		t.Error("forged key resolved as the host")
+	}
+	o.SetHostKey(forged)
+	if !o.CanMessage(BotView{ID: "a", OwnerID: id}, forged, nil) {
+		t.Error("the real host key should work")
+	}
+
+	// and a teammate's id: the office holds their real fingerprint
+	o2 := NewOffice(Owner{ID: OwnerID("host-key-0123456789"), Name: "host"}, "owner", NewHub(), emptyRoster{}, nil)
+	o2.keys[id] = keyHash("alices-real-key-0123")
+	if o2.CanMessage(BotView{ID: id + ".s-1", OwnerID: id}, forged, nil) {
+		t.Error("forged key messaged a teammate's agent")
+	}
+	if _, ok := o2.Resolve(forged, nil); ok {
+		t.Error("forged key resolved as a claimed teammate id")
+	}
+
+	// a reporter bringing the forged key can't replace the real one
+	mux := http.NewServeMux()
+	mux.HandleFunc("/reporter", o2.ServeReporter)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/reporter", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.WriteJSON(map[string]any{"type": "hello", "name": "mallory", "key": forged})
+	var reply map[string]any
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if err := conn.ReadJSON(&reply); err != nil || reply["type"] != "error" {
+		t.Fatalf("impostor reporter got %v (%v)", reply, err)
+	}
+	if len(o2.Views()) != 0 {
+		t.Error("impostor's agents joined")
 	}
 }

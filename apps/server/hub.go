@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"net"
 	"net/http"
 	"sort"
@@ -575,9 +576,15 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			if len(msg.Data) == 0 || len(msg.Data) > 16<<10 || !rateLimit(&rtcTimes, 80, 5*time.Second) {
 				continue
 			}
-			target, _, ok := h.findPerson(msg.To)
+			target, to, ok := h.findPerson(msg.To)
 			if !ok || target == c {
 				continue
+			}
+			h.mu.Lock()
+			from := c.person
+			h.mu.Unlock()
+			if !mayCall(from, to) && !isHangUp(msg.Data) {
+				continue // only people who could hear each other may set up a call
 			}
 			h.sendTo(target, map[string]any{"type": "rtc", "from": c.person.ID, "data": msg.Data})
 
@@ -688,4 +695,32 @@ func newID() string {
 	b := make([]byte, 6)
 	rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// callRange is how far apart (px) two people in the open office may still
+// set up a call. Browsers call within 64 px (88 to keep one going); this
+// leaves room for positions that arrive a little late.
+const callRange = 160
+
+// mayCall reports whether a and b could hear each other, so a call between
+// them is allowed: a spotlight reaches everyone; inside rooms, only people in
+// the same room (a locked room counts you inside only once you're let in);
+// in the open office, people close together.
+func mayCall(a, b Person) bool {
+	if a.Spot || b.Spot {
+		return true
+	}
+	if a.Room != "" || b.Room != "" {
+		return a.Room == b.Room
+	}
+	return math.Hypot(a.X-b.X, a.Y-b.Y) <= callRange
+}
+
+// isHangUp reports whether a signaling message only ends a call, which is
+// always let through.
+func isHangUp(data json.RawMessage) bool {
+	var m struct {
+		Bye bool `json:"bye"`
+	}
+	return json.Unmarshal(data, &m) == nil && m.Bye
 }

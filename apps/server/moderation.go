@@ -31,7 +31,7 @@ func banKey(acct Profile, r *http.Request) string {
 // address (Render, Fly…), it's the last X-Forwarded-For entry: the one that
 // proxy added, which the visitor can't forge.
 func clientIP(r *http.Request) net.IP {
-	ip := remoteIP(r)
+	ip := peerIP(r)
 	if ip == nil || !(ip.IsLoopback() || ip.IsPrivate()) {
 		return ip
 	}
