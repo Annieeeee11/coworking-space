@@ -550,3 +550,47 @@ func TestReconnectAndRemovalEdges(t *testing.T) {
 		t.Fatalf("removing @Bob: members=%v removed=%v", h.members, h.removed)
 	}
 }
+
+func TestPromptSenderIsOnTheSameAddress(t *testing.T) {
+	h := NewHub()
+	alice := &client{joined: true, person: Person{ID: "p-alice", Name: "alice"}, ipKey: "ip:9.9.9.9"}
+	h.mu.Lock()
+	h.clients[alice] = true
+	h.mu.Unlock()
+	req := func(addr string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/prompt", nil)
+		r.RemoteAddr = addr
+		return r
+	}
+	if got := h.PromptSender("p-alice", req("9.9.9.9:1234")); got != "alice" {
+		t.Errorf("alice's own prompt: %q", got)
+	}
+	// someone else can't label a prompt with alice's name or walk her over
+	if got := h.PromptSender("p-alice", req("6.6.6.6:1234")); got != "" {
+		t.Errorf("a prompt from another address took alice's name: %q", got)
+	}
+	if got := h.PromptSender("p-nobody", req("9.9.9.9:1234")); got != "" {
+		t.Errorf("unknown person: %q", got)
+	}
+}
+
+func TestReporterTasksStayHereByDefault(t *testing.T) {
+	views := func() []BotView {
+		return []BotView{{ID: "s-1", Name: "Juno", Task: "Fix the login bug for ACME", Title: "worker · claude-code · acme", Kind: "worker", Harness: "claude-code", Project: "acme"}}
+	}
+	r := &Reporter{views: views}
+	got := r.listed()[0]
+	if got.Task != "worker" || got.Project != "" || got.Title != "worker · claude-code" || got.ID != "s-1" || got.Name != "Juno" {
+		t.Errorf("by default the title stays here: %+v", got)
+	}
+	if views()[0].Task == "worker" {
+		t.Error("hiding changed the local roster")
+	}
+	if b := mustJSON(r.listed()); strings.Contains(string(b), "ACME") || strings.Contains(string(b), "acme") {
+		t.Errorf("the title still leaves this machine: %s", b)
+	}
+	r.ShowTasks = true
+	if got := r.listed()[0]; got.Task != "Fix the login bug for ACME" || got.Project != "acme" {
+		t.Errorf("with --show-tasks the office sees the title: %+v", got)
+	}
+}

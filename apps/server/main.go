@@ -84,6 +84,7 @@ func main() {
 	joinToken := flag.String("join-token", os.Getenv("JOIN_TOKEN"), "shared secret reporters must present (env JOIN_TOKEN); required with --public")
 	noLocal := flag.Bool("no-local", os.Getenv("NO_LOCAL") == "1", "hub only: no AO on this machine, agents come from reporters (env NO_LOCAL=1)")
 	noPrompts := flag.Bool("no-prompts", os.Getenv("NO_PROMPTS") == "1", "reporter mode: show your agents but take no prompts from the office (env NO_PROMPTS=1)")
+	showTasks := flag.Bool("show-tasks", os.Getenv("SHOW_TASKS") == "1", "reporter mode: show the office your sessions' titles and project names; AO titles a session with the start of its first prompt (env SHOW_TASKS=1)")
 	hostNames := flag.String("host-names", os.Getenv("HOST_NAMES"), "extra host names (comma-separated) a private office answers to, e.g. office.example.internal (env HOST_NAMES)")
 	trustProxyFlag := flag.Bool("trust-proxy", os.Getenv("TRUST_PROXY") == "1", "a proxy on a private address passes visitors along: take their address from X-Forwarded-For (on with --public; env TRUST_PROXY=1)")
 	devOrigin := flag.String("dev-origin", os.Getenv("DEV_ORIGIN"), "extra browser origin allowed to use the API and websocket, e.g. http://localhost:3000 for the Next dev server")
@@ -154,9 +155,14 @@ func main() {
 			log.Fatal(err)
 		}
 		// each office gets its own key, so no office can reuse it elsewhere
-		rep := &Reporter{HubURL: *join, Name: *name, Key: OfficeKey(key, *join), Token: *joinToken, Sender: sender, NoPrompts: *noPrompts}
+		rep := &Reporter{HubURL: *join, Name: *name, Key: OfficeKey(key, *join), Token: *joinToken, Sender: sender, NoPrompts: *noPrompts, ShowTasks: *showTasks}
 		if *noPrompts {
 			log.Printf("--no-prompts: your agents show in the office, but nobody there can message them")
+		}
+		if *showTasks {
+			log.Printf("--show-tasks: the office shows your sessions' titles and project names (AO titles a session with the start of its first prompt)")
+		} else {
+			log.Printf("the office sees only what kind each agent is; your session titles and projects stay here (--show-tasks to share them)")
 		}
 		w := NewWatcher(store, rep.Emit, 250*time.Millisecond)
 		rep.views = w.Views

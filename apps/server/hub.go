@@ -269,6 +269,17 @@ func (h *Hub) PersonName(id string) string {
 	return p.Name
 }
 
+// PromptSender is the name of the person a prompt says it is from, or "" if
+// that person's office tab isn't on the same address as the request: a
+// prompt can't be labelled with, or walk over, someone else's avatar.
+func (h *Hub) PromptSender(personID string, r *http.Request) string {
+	c, p, ok := h.findPerson(personID)
+	if !ok || c.ipKey != banKey(Profile{}, r) {
+		return ""
+	}
+	return p.Name
+}
+
 // findPerson returns the joined client with this person id.
 func (h *Hub) findPerson(id string) (*client, Person, bool) {
 	h.mu.Lock()

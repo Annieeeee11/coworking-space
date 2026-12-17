@@ -195,10 +195,12 @@ func (p *PromptHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "only " + bot.Owner + " can message " + bot.Name})
 		return
 	}
-	from := p.Hub.PersonName(req.PersonID)
-	// Everyone else in the office sees the walk-over; the sender already did
-	// it. Not what was said: a prompt is between its sender and the agent.
-	p.Hub.Broadcast(map[string]any{"type": "visit", "personId": req.PersonID, "botId": bot.ID})
+	from := p.Hub.PromptSender(req.PersonID, r)
+	if from != "" {
+		// Everyone else in the office sees the walk-over; the sender already
+		// did it. Not what was said: a prompt is between its sender and the agent.
+		p.Hub.Broadcast(map[string]any{"type": "visit", "personId": req.PersonID, "botId": bot.ID})
+	}
 
 	msg := req.Prompt
 	if !ip.IsLoopback() && from != "" {

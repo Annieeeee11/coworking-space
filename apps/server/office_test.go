@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -106,11 +107,12 @@ func TestReporterRoundTrip(t *testing.T) {
 	if !strings.HasPrefix(got, "s-1: [sent from the office at 127.0.0.1:") || !strings.HasSuffix(got, "] hi from alice") {
 		t.Errorf("alice's AO got %q", got)
 	}
-	// Her AO failing comes back as the error.
+	// Her AO failing comes back as a failure, but its details (AO's address,
+	// paths on her machine) stay in her own log.
 	aliceSnd.mu.Lock()
-	aliceSnd.err = os.ErrPermission
+	aliceSnd.err = errors.New(`Post "http://127.0.0.1:3001/api/v1/sessions/s-1/send": open /Users/alice/.ao/running.json: permission denied`)
 	aliceSnd.mu.Unlock()
-	if code, e := post(`{"id":"` + alice.ID + `","prompt":"again","key":"` + aliceKey + `"}`); code != 502 || !strings.Contains(e, "permission") {
+	if code, e := post(`{"id":"` + alice.ID + `","prompt":"again","key":"` + aliceKey + `"}`); code != 502 || !strings.Contains(e, "didn't take the prompt") || strings.Contains(e, "3001") || strings.Contains(e, "/Users") {
 		t.Errorf("remote failure: %d %q", code, e)
 	}
 	// When the reporter leaves, her agents leave too.

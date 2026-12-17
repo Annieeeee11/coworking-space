@@ -387,6 +387,13 @@ Then join your office:
 - **Prompts from the office.** Whoever runs the office can message your agents. Your
   reporter labels every prompt with the office's address, caps its size and rate, and
   `--no-prompts` turns them off entirely (your agents still show).
+- **What leaves your machine.** Each agent's state and kind (worker, orchestrator…).
+  Session titles and project names stay on your machine, because AO titles a session with
+  the start of its first prompt. `--show-tasks` (or `SHOW_TASKS=1`) shares them, so
+  teammates see what each agent is working on. What you and your agents say never
+  leaves, and neither does why a prompt failed.
+- **Keep the token out of your shell history** by setting `JOIN_TOKEN` instead of passing
+  `--join-token`.
 - **In the office,** the welcome screen and the Agents pane (`G`) show these steps with
   your office's address filled in.
 - **A binary saved from a browser** isn't signed by Apple, so macOS blocks it. Verify it

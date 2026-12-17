@@ -28,6 +28,9 @@ type Reporter struct {
 	// NoPrompts turns away every prompt from the office: the teammate's
 	// agents show there, but whoever runs the office can't message them.
 	NoPrompts bool
+	// ShowTasks sends session titles and project names to the office. Off by
+	// default: AO titles a session with the start of its first prompt.
+	ShowTasks bool
 	mu        sync.Mutex
 	conn      *websocket.Conn
 	views     func() []BotView
@@ -90,8 +93,26 @@ func (r *Reporter) send(v any) {
 
 func (r *Reporter) sendRoster() {
 	if r.views != nil {
-		r.send(map[string]any{"type": "roster", "bots": r.views()})
+		r.send(map[string]any{"type": "roster", "bots": r.listed()})
 	}
+}
+
+// listed is the roster as the office gets it.
+func (r *Reporter) listed() []BotView {
+	bots := r.views()
+	if r.ShowTasks {
+		return bots
+	}
+	out := make([]BotView, len(bots))
+	for i, b := range bots {
+		b.Task, b.Project = b.Kind, ""
+		b.Title = b.Kind
+		if b.Harness != "" {
+			b.Title += " · " + b.Harness
+		}
+		out[i] = b
+	}
+	return out
 }
 
 // Run keeps a connection to the hub open, reconnecting with backoff.
@@ -164,7 +185,9 @@ func (r *Reporter) readLoop(ctx context.Context, conn *websocket.Conn) {
 				err := r.Sender.Send(pctx, m.ID, "[sent from the office at "+officeHost(r.HubURL)+"] "+m.Message)
 				res := map[string]any{"type": "result", "req": m.Req, "ok": err == nil}
 				if err != nil {
-					res["error"] = err.Error()
+					// the details (AO's address, paths on this machine) stay in this log
+					log.Printf("prompt for %s not delivered: %v", m.ID, err)
+					res["error"] = "AO on this teammate's machine didn't take the prompt: they can see why in their reporter's log"
 				}
 				r.send(res)
 			}(m)
