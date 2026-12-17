@@ -111,6 +111,7 @@ type Hub struct {
 	peopleMu      sync.Mutex
 	peoplePending bool                          // a coalesced people broadcast is on its way
 	ICE           []any                         // WebRTC ICE servers handed to browsers
+	Relay         func() []any                  // optional: a hosted relay's current login (Cloudflare), see relay.go
 	TURN          *TURN                         // optional: a TURN relay with short-lived logins, see turn.go
 	CanonKey      func(key, host string) string // see Office.CanonicalKey
 	profiles      *Profiles                     // signed-in people's saved name and look

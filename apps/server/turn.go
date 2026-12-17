@@ -32,8 +32,14 @@ func (t *TURN) login(who string, now time.Time) (string, string) {
 // iceFor is the ICE server list for one visitor: the configured servers
 // plus, with a relay set up, a TURN login of their own.
 func (h *Hub) iceFor(who string) []any {
+	ice := h.ICE
+	if h.Relay != nil {
+		if r := h.Relay(); len(r) > 0 {
+			ice = append(append([]any{}, h.ICE...), r...)
+		}
+	}
 	if h.TURN == nil || len(h.TURN.URLs) == 0 {
-		return h.ICE
+		return ice
 	}
 	urls := make([]string, 0, len(h.TURN.URLs))
 	for _, u := range h.TURN.URLs {
@@ -42,5 +48,5 @@ func (h *Hub) iceFor(who string) []any {
 		}
 	}
 	user, pass := h.TURN.login(who, time.Now())
-	return append(append([]any{}, h.ICE...), map[string]any{"urls": urls, "username": user, "credential": pass})
+	return append(append([]any{}, ice...), map[string]any{"urls": urls, "username": user, "credential": pass})
 }

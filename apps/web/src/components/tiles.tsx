@@ -20,6 +20,7 @@ export interface TileInfo {
   stage: boolean;
   personId: string; // whose tile ("me" for mine): for raised hands and reactions
   hand: number; // place in the raised-hands queue, 0 if down
+  stuck?: boolean; // the call with them couldn't connect
 }
 
 const EMOJI: Record<string, string> = { wave: "👋", heart: "❤️", coffee: "☕", party: "🎉", clap: "👏", thumbs: "👍", laugh: "😂", wow: "😮" };
@@ -34,6 +35,7 @@ export function useTiles(): TileInfo[] {
   const mic = useOffice((s) => s.mic);
   const streams = useOffice((s) => s.streams);
   const screens = useOffice((s) => s.screens);
+  const stuck = useOffice((s) => s.stuck);
   const speaking = useOffice((s) => s.speaking);
   const voice = useOffice((s) => s.voice);
   const myHand = useOffice((s) => s.mine.hand);
@@ -58,7 +60,7 @@ export function useTiles(): TileInfo[] {
   }
   out.push({ key: "me", name: "You", avatar: me.avatar, stream: cam ? local : null, kind: "cam", mine: true, mic, speaking: !!speaking.me, stage: voice.onStage, personId: "me", hand: handOf("me") });
   for (const p of near) {
-    out.push({ key: p.id, name: p.name, avatar: p.avatar, stream: p.cam ? streams[p.id] ?? null : null, kind: "cam", mine: false, mic: !!p.mic, speaking: !!speaking[p.id], stage: lit.has(p.id), personId: p.id, hand: handOf(p.id) });
+    out.push({ key: p.id, name: p.name, avatar: p.avatar, stream: p.cam && !stuck[p.id] ? streams[p.id] ?? null : null, kind: "cam", mine: false, mic: !!p.mic, speaking: !!speaking[p.id], stage: lit.has(p.id), personId: p.id, hand: handOf(p.id), stuck: !!stuck[p.id] });
   }
   return out;
 }
@@ -123,6 +125,11 @@ export function Tile({ t, className, onPin, pinned, big }: { t: TileInfo; classN
           {screen && <MonitorUp size={11} className="shrink-0" />}
           <span className="truncate">{t.name}</span>
         </span>
+        {t.stuck && (
+          <span className="shrink-0 rounded-md bg-danger/90 px-1.5 py-0.5 text-[10.5px] font-semibold text-white" title="Your networks block direct calls. The office needs a TURN relay.">
+            Can&apos;t connect
+          </span>
+        )}
         {!screen && !t.mic && (
           <span className="grid size-5 shrink-0 place-items-center rounded-md bg-danger/90 text-white">
             <MicOff size={11} />

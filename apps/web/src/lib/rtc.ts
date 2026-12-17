@@ -87,8 +87,15 @@ function newPeer(id: string): Peer {
     audio.play().catch(() => {});
     publishStreams();
   };
+  // a call that never connects otherwise looks like a black tile that works
+  const check = setTimeout(() => {
+    if (peers.get(id) === peer && pc.remoteDescription && pc.connectionState !== "connected") setStuck(id, true);
+  }, STUCK_AFTER);
   pc.onconnectionstatechange = () => {
+    if (pc.connectionState === "connected") setStuck(id, false);
+    if (pc.connectionState === "closed") clearTimeout(check);
     if (pc.connectionState === "failed") {
+      setStuck(id, true);
       close(id);
       if (get().nearby.includes(id)) setTimeout(() => connect(id), 1500); // try again
     }
@@ -196,6 +203,22 @@ const waiting = new Map<string, RTCIceCandidateInit[]>();
 // who we offered to again after a hang-up, so a refusal doesn't loop
 const retried = new Set<string>();
 
+const STUCK_AFTER = 12_000; // ms: long enough for a slow network, short enough to explain a silent call
+let toldStuck = false;
+function setStuck(id: string, on: boolean) {
+  const stuck = get().stuck;
+  if (!!stuck[id] === on) return;
+  const next = { ...stuck };
+  if (on) next[id] = true;
+  else delete next[id];
+  set({ stuck: next });
+  if (on && !toldStuck) {
+    toldStuck = true; // once per visit: the tile keeps saying it
+    const name = get().people.find((p) => p.id === id)?.name ?? "someone";
+    toast({ title: `Couldn't connect the call with ${name}: your networks block direct calls. The office needs a TURN relay (see the README).` }, 10000, false);
+  }
+}
+
 /** Waits until ok() holds or ms pass, checking every 100 ms. */
 function until(ok: () => boolean, ms: number) {
   return new Promise<void>((done) => {
@@ -209,6 +232,7 @@ function onNearby(ids: string[]) {
   const want = new Set(ids);
   for (const id of [...retried]) if (!want.has(id)) retried.delete(id);
   for (const id of [...peers.keys()]) if (!want.has(id)) close(id, true);
+  for (const id of Object.keys(get().stuck)) if (!want.has(id)) setStuck(id, false);
   for (const id of ids) connect(id).catch(() => close(id));
 }
 
@@ -372,7 +396,7 @@ export function stopRTC() {
   if (meterTimer) clearInterval(meterTimer);
   meterTimer = null;
   meters.clear();
-  set({ mic: false, cam: false, screen: false, local: null, localScreen: null, streams: {}, screens: {}, speaking: {} });
+  set({ mic: false, cam: false, screen: false, local: null, localScreen: null, streams: {}, screens: {}, stuck: {}, speaking: {} });
   rtcHooks.nearby = rtcHooks.signal = rtcHooks.gains = rtcHooks.micOff = undefined;
   gains = {};
 }

@@ -98,6 +98,7 @@ interface State {
   screen: boolean; // you are sharing your screen
   localScreen: MediaStream | null;
   screens: Record<string, MediaStream>; // each call's screen-share stream (live only while they share)
+  stuck: Record<string, boolean>; // calls that couldn't connect (their networks need a TURN relay)
   meeting: boolean; // the big meeting view is open
   pinned: string | null; // tile key shown large in the meeting view
   speaking: Record<string, boolean>;
@@ -189,6 +190,7 @@ export const useOffice = create<State>(() => ({
   screen: false,
   localScreen: null,
   screens: {},
+  stuck: {},
   meeting: false,
   pinned: null,
   speaking: {},

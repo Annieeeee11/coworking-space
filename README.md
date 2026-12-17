@@ -91,6 +91,12 @@ No Go or Node? Download a ready-made binary from the
   - Audio and video go straight between browsers over WebRTC; the server only relays the
     handshake.
   - Browsers allow the mic and camera only on `https://` or `localhost`.
+  - Between different networks (mobile data, office Wi-Fi, some ISPs) browsers often
+    can't reach each other directly, and a call needs a TURN relay. Without one, the
+    tile says **Can't connect**. The easiest relay is Cloudflare's (free for a generous
+    amount each month): in the Cloudflare dashboard open **Realtime → TURN Server**,
+    create a key, then set `CLOUDFLARE_TURN_KEY_ID` and `CLOUDFLARE_TURN_TOKEN` on the
+    server and restart it.
 - **Chat.** The Chat pane (`T`) has tabs: **# Office** (everyone), the **room** you're
   in, and **direct messages**.
   - Messages show as bubbles grouped by day ("Today", "Yesterday"), yours on the right.
@@ -285,6 +291,7 @@ office, read and post chat, and message your agents. See
 | `SESSION_SECRET` | signs the sign-in cookie |
 | `ADMINS` | GitHub logins with admin rights, comma-separated |
 | `ICE_SERVERS` | JSON list of WebRTC ICE servers (default: Google STUN). Don't put a TURN password here: every visitor gets it |
+| `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_TOKEN` | use Cloudflare's TURN relay for calls between networks. The office gets a login that runs out after 12 hours and renews it; the token stays on the server |
 | `TURN_URLS`, `TURN_SECRET` | a TURN relay for strict networks (coturn `static-auth-secret`): each visitor gets a login of their own that runs out after 12 hours |
 
 **Where data is kept**

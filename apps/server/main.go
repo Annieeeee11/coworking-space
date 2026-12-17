@@ -181,6 +181,12 @@ func main() {
 		hub.TURN = &TURN{URLs: strings.Split(urls, ","), Secret: secret}
 		log.Printf("TURN relay: on, with logins that run out after %s", turnTTL)
 	}
+	if id, token := os.Getenv("CLOUDFLARE_TURN_KEY_ID"), os.Getenv("CLOUDFLARE_TURN_TOKEN"); id != "" && token != "" {
+		cf := &CloudflareTURN{KeyID: id, Token: token}
+		hub.Relay = cf.Servers
+		go cf.Run(ctx)
+		log.Printf("TURN relay: Cloudflare, with logins that run out after %s", relayTTL)
+	}
 	if *demo {
 		hub.Mode = "demo"
 	}
