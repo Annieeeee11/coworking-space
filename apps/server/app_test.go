@@ -320,9 +320,6 @@ func TestSnippetShapes(t *testing.T) {
 			t.Errorf("Snippet(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if got := Clip("please draft the 0.9 release notes\nmore"); got != "please draft the 0.9…" {
-		t.Errorf("Clip = %q", got)
-	}
 }
 
 func TestAvatarDeterministic(t *testing.T) {

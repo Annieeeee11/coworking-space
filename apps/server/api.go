@@ -84,6 +84,13 @@ func (a *API) readChat(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "channel must be office or room:<id>"})
 			return
 		}
+		// over the API, a room's chat is only for the office's own people
+		// (the host or a teammate's tools, by key), and never while locked;
+		// in the office, you read a room's chat by walking in
+		if !a.Hub.knownKey(a.Hub.keyFor(r, r.Header.Get("X-Office-Key"))) || a.Hub.RoomLocked(room) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "a room's chat is for the people in it (and the office's own tools, while it isn't locked)"})
+			return
+		}
 		channel, msgs = "room:"+room, a.Hub.RoomHistory(room)
 	}
 	if len(msgs) > limit {
@@ -113,7 +120,7 @@ func (a *API) postChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad json"})
 		return
 	}
-	owner, ok := a.Office.Resolve(strings.TrimSpace(req.Key), ip)
+	owner, ok := a.Office.Resolve(a.Office.CanonicalKey(strings.TrimSpace(req.Key), r.Host), ip)
 	if !ok || owner.Name == "" {
 		// a key nobody in the office owns (no reporter connected) is not enough
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "a valid owner key is required"})

@@ -29,8 +29,73 @@ func banKey(acct Profile, r *http.Request) string {
 	if acct.ID != "" {
 		return acct.ID
 	}
-	return "ip:" + clientIP(r).String()
+	ip := clientIP(r)
+	if ip != nil && ip.To4() == nil && len(ip) == net.IPv6len {
+		// one IPv6 home or office network has a whole /64 to pick from
+		return "ip:" + ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	}
+	return "ip:" + ip.String()
 }
+
+// noAddress reports whether an address key says nothing about who it is:
+// everyone reaching the office through a tunnel or proxy on this machine
+// that passes no X-Forwarded-For shares the loopback address.
+func noAddress(key string) bool {
+	if !loopbackShared {
+		return false
+	}
+	return key == "ip:127.0.0.1" || key == "ip:::1/64" || key == "ip:<nil>"
+}
+
+// loopbackShared is on except in tests, where every browser is on 127.0.0.1.
+var loopbackShared = true
+
+// addressHeld reports whether c is held back by a kick or mute on its
+// address (m is h.bans or h.mutes, lasting dur). It catches signed-out
+// visitors, and accounts first seen after it began (a kicked guest
+// signing in with a new account), but not people already signed in on that
+// network: kicking one person must not shut out their whole office.
+// Runs with h.mu held.
+func (h *Hub) addressHeld(c *client, m map[string]time.Time, dur time.Duration) bool {
+	if c.ipKey == c.banKey || noAddress(c.ipKey) {
+		return false // signed out: the account key is the address key, checked already
+	}
+	until, ok := m[c.ipKey]
+	if !ok || time.Now().After(until) {
+		return false
+	}
+	seen, ok := h.accountsSeen[c.account.ID]
+	return !ok || seen.After(until.Add(-dur))
+}
+
+// kickedRequest reports whether an HTTP request comes from someone kicked,
+// so the API doesn't hand them the chat their connection no longer gets.
+func (h *Hub) kickedRequest(r *http.Request, acct Profile) bool {
+	c := &client{account: acct, banKey: banKey(acct, r), ipKey: banKey(Profile{}, r)}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.banned(c.banKey) || h.addressHeld(c, h.bans, kickFor)
+}
+
+// sawAccount notes when this run of the office first saw an account.
+// Runs with h.mu held.
+func (h *Hub) sawAccount(id string) {
+	if id == "" {
+		return
+	}
+	if _, ok := h.accountsSeen[id]; ok {
+		return
+	}
+	if len(h.accountsSeen) >= maxAccountsSeen {
+		for k := range h.accountsSeen { // full: forget any one
+			delete(h.accountsSeen, k)
+			break
+		}
+	}
+	h.accountsSeen[id] = time.Now()
+}
+
+const maxAccountsSeen = 20000
 
 // trustProxy is set when a proxy on a private address passes visitors along
 // (a public office on Render, Fly…, or --trust-proxy). Otherwise anyone on
@@ -122,14 +187,19 @@ func (h *Hub) moderate(c *client, m *wsMsg) {
 			// by account and by address: signing out doesn't get them back
 			// in (people signed in from that network are checked by account)
 			until := time.Now().Add(kickFor)
-			h.bans[target.banKey] = until
-			h.bans[target.ipKey] = until
+			for _, k := range []string{target.banKey, target.ipKey} {
+				if !noAddress(k) { // no real address: closing their connection is all a kick can do
+					h.bans[k] = until
+				}
+			}
 			target.joined = false // out of the people list now; anything else they send is ignored
 		case "mute", "unmute":
 			target.person.Muted = m.Action == "mute"
 			for _, k := range []string{target.banKey, target.ipKey} {
 				if !target.person.Muted {
 					delete(h.mutes, k)
+				} else if noAddress(k) {
+					continue // shared by everyone behind a tunnel: the mute lasts this connection
 				} else if strings.HasPrefix(k, "ip:") {
 					h.mutes[k] = time.Now().Add(muteFor) // kept for when they reload or come back
 				} else {

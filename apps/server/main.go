@@ -83,6 +83,7 @@ func main() {
 	public := flag.Bool("public", os.Getenv("PUBLIC") == "1", "the office is reachable from the internet: trust only personal links, require a join token for reporters (env PUBLIC=1)")
 	joinToken := flag.String("join-token", os.Getenv("JOIN_TOKEN"), "shared secret reporters must present (env JOIN_TOKEN); required with --public")
 	noLocal := flag.Bool("no-local", os.Getenv("NO_LOCAL") == "1", "hub only: no AO on this machine, agents come from reporters (env NO_LOCAL=1)")
+	noPrompts := flag.Bool("no-prompts", os.Getenv("NO_PROMPTS") == "1", "reporter mode: show your agents but take no prompts from the office (env NO_PROMPTS=1)")
 	hostNames := flag.String("host-names", os.Getenv("HOST_NAMES"), "extra host names (comma-separated) a private office answers to, e.g. office.example.internal (env HOST_NAMES)")
 	trustProxyFlag := flag.Bool("trust-proxy", os.Getenv("TRUST_PROXY") == "1", "a proxy on a private address passes visitors along: take their address from X-Forwarded-For (on with --public; env TRUST_PROXY=1)")
 	devOrigin := flag.String("dev-origin", os.Getenv("DEV_ORIGIN"), "extra browser origin allowed to use the API and websocket, e.g. http://localhost:3000 for the Next dev server")
@@ -153,7 +154,10 @@ func main() {
 			log.Fatal(err)
 		}
 		// each office gets its own key, so no office can reuse it elsewhere
-		rep := &Reporter{HubURL: *join, Name: *name, Key: OfficeKey(key, *join), Token: *joinToken, Sender: sender}
+		rep := &Reporter{HubURL: *join, Name: *name, Key: OfficeKey(key, *join), Token: *joinToken, Sender: sender, NoPrompts: *noPrompts}
+		if *noPrompts {
+			log.Printf("--no-prompts: your agents show in the office, but nobody there can message them")
+		}
 		w := NewWatcher(store, rep.Emit, 250*time.Millisecond)
 		rep.views = w.Views
 		go w.Run(ctx, dbPath)
@@ -192,6 +196,7 @@ func main() {
 	office.SetHostKey(key)
 	office.Public, office.JoinToken = *public, *joinToken
 	hub.roster, hub.owners, hub.resolve = office.Views, office.Owners, office.Resolve
+	hub.CanonKey = office.CanonicalKey
 	hub.HostID = office.Host.ID
 	for _, l := range strings.Split(os.Getenv("ADMINS"), ",") { // GitHub logins
 		if l = strings.ToLower(strings.TrimSpace(l)); l != "" {

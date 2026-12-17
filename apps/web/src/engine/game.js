@@ -1303,11 +1303,20 @@ function handle(msg) {
       ui.setMode(mode, policy);
       ui.setRooms(ROOMS.map((r) => ({ id: r.id, name: r.name, lockable: !!r.lockable })));
       reconcileBots(msg.bots || [], !firstHello);
-      reconcilePeople(msg.people || []);
-      ui.chatHistory(msg.chat || []);
+      // who is here and the chat come in 'state', once our join is let in
+      if (msg.people) reconcilePeople(msg.people);
+      if (msg.chat) ui.chatHistory(msg.chat);
       publishMe(); publishAgents();
       if (!me) ui.needJoin();
       firstHello = false;
+      break;
+    case 'state': // after our first join on this connection
+      if (msg.ice) iceServers = msg.ice;
+      if (msg.owners) setOwners(msg.owners);
+      if (msg.bots) reconcileBots(msg.bots, true);
+      reconcilePeople(msg.people || []);
+      ui.chatHistory(msg.chat || []);
+      publishMe(); publishAgents(); publishNearby();
       break;
     case 'roster': if (msg.owners) setOwners(msg.owners); reconcileBots(msg.bots || [], true); break;
     case 'you':

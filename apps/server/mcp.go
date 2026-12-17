@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -54,20 +53,14 @@ func runMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	alt := ""
 	if key != "" {
-		// Someone else's office knows you by the key your reporter uses
-		// there, derived from your owner key and its address; your own
-		// office knows your owner key itself. An address on this machine
-		// may still be a tunnel to a teammate's office, so there the
-		// derived key is the one to try if the owner key is refused.
-		if onThisMachine(hostOf(*office)) {
-			alt = OfficeKey(key, *office)
-		} else {
-			key = OfficeKey(key, *office)
-		}
+		// Only ever the key made for this office's address, never your owner
+		// key itself: a teammate's office knows you by it (your reporter uses
+		// the same one), and your own office recognises it as yours. So an
+		// address that turns out to be someone else's never gets your key.
+		key = OfficeKey(key, *office)
 	}
-	s := &mcpServer{Office: strings.TrimRight(*office, "/"), Key: key, altKey: alt, Log: logger}
+	s := &mcpServer{Office: strings.TrimRight(*office, "/"), Key: key, Log: logger}
 	logger.Printf("serving MCP on stdio for %s", s.Office)
 	if err := s.Serve(stdin, stdout); err != nil {
 		logger.Printf("%v", err)
@@ -78,8 +71,7 @@ func runMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 type mcpServer struct {
 	Office string // base URL of the office
-	Key    string // owner key; never printed or logged
-	altKey string // the key to try if the office refuses Key (see runMCP)
+	Key    string // this office's key (see OfficeKey); never printed or logged
 	Client *http.Client
 	Log    *log.Logger
 
@@ -462,14 +454,6 @@ func (s *mcpServer) do(ctx context.Context, method, path string, body, out any) 
 		}
 	}
 	status, raw, err := s.try(ctx, method, path, b, s.Key)
-	if err == nil && status == http.StatusForbidden && s.altKey != "" {
-		// refused, so nothing happened: maybe this address is a tunnel to
-		// a teammate's office, which knows us by the derived key
-		if st, r, e := s.try(ctx, method, path, b, s.altKey); e == nil && st/100 == 2 {
-			s.Key, s.altKey = s.altKey, ""
-			status, raw = st, r
-		}
-	}
 	if err != nil {
 		return err
 	}
@@ -517,44 +501,6 @@ func (s *mcpServer) try(ctx context.Context, method, path string, body []byte, k
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	return resp.StatusCode, raw, err
-}
-
-// onThisMachine reports whether an office address is this computer: a
-// localhost name, or a name or address of one of its own network interfaces
-// (your tailnet name, say). Only there does the owner key itself go.
-func onThisMachine(hostport string) bool {
-	if localHostName(hostport) {
-		return true
-	}
-	host := hostport
-	if h, _, err := net.SplitHostPort(hostport); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return false
-	}
-	mine := map[string]bool{}
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok {
-			mine[n.IP.String()] = true
-		}
-	}
-	ips := []string{host}
-	if net.ParseIP(host) == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if ips, err = net.DefaultResolver.LookupHost(ctx, host); err != nil {
-			return false
-		}
-	}
-	for _, ip := range ips {
-		if p := net.ParseIP(ip); p == nil || !mine[p.String()] {
-			return false // every address must be ours, or it could be someone else's
-		}
-	}
-	return len(ips) > 0
 }
 
 // hostOf is the host[:port] of an office URL.

@@ -57,20 +57,6 @@ const chatKeep = 100     // office history
 const roomChatKeep = 50  // per room
 const chatMaxRunes = 400 // per message
 
-// cleanChat trims a chat line to one tidy message, or "" if there is nothing.
-func cleanChat(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' {
-			return ' '
-		}
-		if r < 32 || r == 0x7f {
-			return -1
-		}
-		return r
-	}, s)
-	return clipRunes(strings.TrimSpace(s), chatMaxRunes)
-}
-
 var emotes = map[string]bool{"wave": true, "heart": true, "coffee": true, "party": true, "clap": true, "thumbs": true, "laugh": true, "wow": true}
 var dirs = map[string]bool{"up": true, "down": true, "left": true, "right": true}
 var statuses = map[string]bool{"active": true, "busy": true, "focus": true, "away": true}
@@ -123,24 +109,26 @@ type Hub struct {
 	deskOf   map[string]int // name -> desk, so people keep their desk across visits
 
 	peopleMu      sync.Mutex
-	peoplePending bool                       // a coalesced people broadcast is on its way
-	ICE           []any                      // WebRTC ICE servers handed to browsers
-	TURN          *TURN                      // optional: a TURN relay with short-lived logins, see turn.go
-	profiles      *Profiles                  // signed-in people's saved name and look
-	locks         map[string]map[string]bool // locked room -> person ids allowed in
-	Admins        map[string]bool            // GitHub logins (lowercase) who are admins
-	HostID        string                     // the office host's owner id: an admin too
-	bans          map[string]time.Time       // removed by an admin until
-	mutes         map[string]time.Time       // muted by an admin: ban key or address -> until when
-	timers        map[string]RoomTimer       // room id -> its countdown
-	lastSeen      map[string]seenAt          // where people were when they left, for a reconnect
-	mapObjs       []MapObject                // things placed with the map editor
-	membersOnly   bool                       // see members.go
-	invite        string                     // the current invite code
-	members       map[string]bool            // GitHub logins (lowercase) who may come in
-	removed       map[string]bool            // logins an admin removed: the invite link can't add them back
-	passSigner    *Auth                      // signs passes when there's no Auth
-	Auth          *Auth                      // optional: sign in with GitHub
+	peoplePending bool                          // a coalesced people broadcast is on its way
+	ICE           []any                         // WebRTC ICE servers handed to browsers
+	TURN          *TURN                         // optional: a TURN relay with short-lived logins, see turn.go
+	CanonKey      func(key, host string) string // see Office.CanonicalKey
+	profiles      *Profiles                     // signed-in people's saved name and look
+	locks         map[string]map[string]bool    // locked room -> person ids allowed in
+	Admins        map[string]bool               // GitHub logins (lowercase) who are admins
+	HostID        string                        // the office host's owner id: an admin too
+	bans          map[string]time.Time          // removed by an admin until
+	mutes         map[string]time.Time          // muted by an admin: ban key or address -> until when
+	timers        map[string]RoomTimer          // room id -> its countdown
+	lastSeen      map[string]seenAt             // where people were when they left, for a reconnect
+	accountsSeen  map[string]time.Time          // signed-in accounts -> when this run first saw them
+	mapObjs       []MapObject                   // things placed with the map editor
+	membersOnly   bool                          // see members.go
+	invite        string                        // the current invite code
+	members       map[string]bool               // GitHub logins (lowercase) who may come in
+	removed       map[string]bool               // logins an admin removed: the invite link can't add them back
+	passSigner    *Auth                         // signs passes when there's no Auth
+	Auth          *Auth                         // optional: sign in with GitHub
 }
 
 // defaultICE is a public STUN server: enough for most home and office
@@ -174,7 +162,7 @@ func NewHub() *Hub {
 	return &Hub{clients: map[*client]bool{}, roster: func() []BotView { return nil }, Mode: "live", Policy: "owner",
 		owners: func() []Owner { return nil }, resolve: func(string, net.IP) (Owner, bool) { return Owner{}, false },
 		repo: func() map[string]any { return nil }, roomChat: map[string][]ChatMessage{}, deskOf: map[string]int{}, ICE: defaultICE, profiles: NewProfiles(), locks: map[string]map[string]bool{},
-		Admins: map[string]bool{}, bans: map[string]time.Time{}, mutes: map[string]time.Time{}, lastSeen: map[string]seenAt{}, timers: map[string]RoomTimer{},
+		Admins: map[string]bool{}, bans: map[string]time.Time{}, mutes: map[string]time.Time{}, lastSeen: map[string]seenAt{}, accountsSeen: map[string]time.Time{}, timers: map[string]RoomTimer{},
 		invite: newInvite(), members: map[string]bool{}, removed: map[string]bool{}, passSigner: &Auth{key: []byte(newInvite())}}
 }
 
@@ -185,6 +173,10 @@ func (h *Hub) addChat(from Person, channel, text string) ChatMessage {
 	defer h.mu.Unlock()
 	if channel == "office" {
 		h.chat = keepLast(append(h.chat, m), chatKeep)
+	} else if _, locked := h.locks[strings.TrimPrefix(channel, "room:")]; locked {
+		// a locked room's chat goes only to who's there: it isn't kept, so
+		// whoever walks in after the lock clears doesn't read the meeting
+		return m
 	} else {
 		h.roomChat[channel] = keepLast(append(h.roomChat[channel], m), roomChatKeep)
 	}
@@ -207,13 +199,28 @@ func (h *Hub) ChatHistory() []ChatMessage {
 	return append([]ChatMessage{}, h.chat...)
 }
 
+// RoomLocked reports whether room is locked right now.
+func (h *Hub) RoomLocked(room string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, locked := h.locks[room]
+	return locked
+}
+
 func (h *Hub) RoomHistory(room string) []ChatMessage {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]ChatMessage{}, h.roomChat["room:"+room]...)
 }
 
-func (h *Hub) Broadcast(v any) { h.sendWhere(func(*client) bool { return true }, v) }
+// Broadcast sends v to everyone who has joined (see hello in ServeWS).
+func (h *Hub) Broadcast(v any) { h.sendWhere(func(c *client) bool { return c.joined }, v) }
+
+// joinedState is what a browser gets once its first join is let in.
+func (h *Hub) joinedState(c *client) map[string]any {
+	return map[string]any{"type": "state", "people": h.People(), "chat": h.ChatHistory(),
+		"bots": h.roster(), "owners": h.owners(), "ice": h.iceFor(c.person.ID)}
+}
 
 // sendWhere sends v to every client for which pick returns true.
 func (h *Hub) sendWhere(pick func(*client) bool, v any) {
@@ -342,6 +349,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	var once sync.Once
 	c.closeConn = func() { once.Do(func() { conn.Close() }) }
 	h.mu.Lock()
+	h.sawAccount(c.account.ID)
 	same := 0
 	for x := range h.clients {
 		if x.ipKey == c.ipKey {
@@ -359,9 +367,13 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 
 	ip := remoteIP(r)
+	// Before joining, a browser only gets the office itself (the map and its
+	// agents, the preview behind the welcome screen). Who is here, the chat
+	// and call servers come with the join, once it has passed the kick check
+	// (see joinedState), so a kicked person or a silent script can't watch.
 	hello, _ := json.Marshal(map[string]any{"type": "hello", "self": c.person.ID, "mode": h.Mode, "policy": h.Policy,
-		"bots": h.roster(), "owners": h.owners(), "people": h.People(), "repo": h.repo(), "chat": h.ChatHistory(), "rooms": Rooms,
-		"world": World, "desks": Desks, "ice": h.iceFor(c.person.ID), "locks": h.Locks(), "map": h.MapObjects(), "membersOnly": h.isMembersOnly()})
+		"bots": h.roster(), "owners": h.owners(), "repo": h.repo(), "rooms": Rooms,
+		"world": World, "desks": Desks, "locks": h.Locks(), "map": h.MapObjects(), "membersOnly": h.isMembersOnly()})
 	c.send <- hello
 
 	done := make(chan struct{})
@@ -422,7 +434,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadDeadline(time.Now().Add(idleFor))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(idleFor)) })
 	var lastMove, lastEmote time.Time
-	var chatTimes, waveTimes, rtcTimes, reactTimes, knockTimes, summonTimes, timerTimes, joinTimes, lockTimes []time.Time
+	var chatTimes, waveTimes, rtcTimes, reactTimes, knockTimes, summonTimes, timerTimes, joinTimes, lockTimes, admitTimes []time.Time
 	for {
 		var msg wsMsg
 		err := conn.ReadJSON(&msg)
@@ -551,19 +563,20 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 		case "admit": // let someone into the locked room you're in
 			target, to, ok := h.findPerson(msg.To)
-			if !ok {
+			if !ok || !rateLimit(&admitTimes, 5, 5*time.Second) {
 				continue
 			}
 			h.mu.Lock()
 			room := c.person.Room
 			allowed, locked := h.locks[room]
+			already := locked && allowed[to.ID]
 			if locked && room != "" {
 				allowed[to.ID] = true
 			}
 			by := c.person.Name
 			h.mu.Unlock()
-			if !locked || room == "" {
-				continue
+			if !locked || room == "" || already {
+				continue // nothing changed: don't resend everyone the locks
 			}
 			h.Broadcast(map[string]any{"type": "locks", "locks": h.Locks()})
 			h.sendTo(target, map[string]any{"type": "admitted", "room": room, "name": by})
@@ -665,7 +678,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			if !rateLimit(&joinTimes, 4, 10*time.Second) {
 				continue
 			}
-			name := clipRunes(strings.Join(strings.Fields(msg.Name), " "), 20)
+			name := cleanName(msg.Name, 20)
 			if name == "" {
 				name = "guest"
 			}
@@ -681,9 +694,10 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			reserved := h.reservedNames(msg.Key, ip, admin)
 			placed := false // put somewhere other than where it asked
 			h.mu.Lock()
+			asked := name // before any " 2": a reconnect asks for the name its old connection still holds
 			name = h.freeName(c, name, reserved)
 			// by account and by address, so signing in or out doesn't undo it
-			if !admin && (h.banned(c.banKey) || h.banned(c.ipKey)) {
+			if !admin && (h.banned(c.banKey) || h.addressHeld(c, h.bans, kickFor)) {
 				h.mu.Unlock()
 				h.sendTo(c, map[string]any{"type": "kicked", "minutes": int(kickFor.Minutes())})
 				time.AfterFunc(300*time.Millisecond, c.closeConn) // after the writer sends "kicked"
@@ -691,21 +705,22 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			}
 			c.admin, c.person.Admin = admin, admin
 			c.keyOK = c.keyOK || h.knownKey(msg.Key)
-			mutedNow := !admin && !c.person.Muted && (h.mutedKey(c.banKey) || h.mutedKey(c.ipKey))
+			mutedNow := !admin && !c.person.Muted && (h.mutedKey(c.banKey) || h.addressHeld(c, h.mutes, muteFor))
 			if mutedNow { // muted before: a reload or a new tab doesn't undo it
 				c.person.Muted, c.person.Mic, c.person.Spot = true, false, false
 			}
-			if !c.joined || c.person.Name != name {
+			first := !c.joined
+			if first || c.person.Name != name {
 				c.person.Desk = h.assignDesk(c, c.deskKey(name))
 			}
 			c.person.Login = c.account.Login
 			if c.joined {
 				x, y = c.walk(x, y) // a rename or status change: no jumping across the map
-			} else if sx, sy, moved := h.startAt(c, name, x, y); moved {
+			} else if sx, sy, moved := h.startAt(c, asked, x, y); moved {
 				x, y = sx, sy
 				placed = true
 			}
-			if msg.Desk && c.person.Desk >= 0 { // first visit this session: start at your desk
+			if msg.Desk && first && c.person.Desk >= 0 { // first visit this session: start at your desk
 				x, y = Desks[c.person.Desk].Seat()
 				placed = false // the browser jumps to its desk by itself
 			}
@@ -719,6 +734,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				p := c.account
 				p.Name, p.Look = name, look
 				h.profiles.Put(p)
+			}
+			if first {
+				h.sendTo(c, h.joinedState(c))
 			}
 			h.Broadcast(map[string]any{"type": "people", "people": h.People()})
 			you := map[string]any{"type": "you", "admin": admin}
@@ -831,19 +849,19 @@ func (h *Hub) reservedNames(key string, ip net.IP, admin bool) map[string]bool {
 	mine := ""
 	if h.resolve != nil {
 		if o, ok := h.resolve(strings.TrimSpace(key), ip); ok {
-			mine = strings.ToLower(o.Name)
+			mine = nameKey(o.Name)
 		}
 	}
 	if h.owners != nil {
 		for _, o := range h.owners() {
-			if n := strings.ToLower(o.Name); n != "" && n != mine {
+			if n := nameKey(o.Name); n != "" && n != mine {
 				out[n] = true
 			}
 		}
 	}
 	for login := range h.Admins {
-		if login != mine {
-			out[strings.ToLower(login)] = true
+		if k := nameKey(login); k != mine {
+			out[k] = true
 		}
 	}
 	return out
@@ -854,12 +872,12 @@ func (h *Hub) reservedNames(key string, ip net.IP, admin bool) map[string]bool {
 // someone else, or take over their reactions and blocks. Runs with h.mu held.
 func (h *Hub) freeName(c *client, name string, reserved map[string]bool) string {
 	taken := func(n string) bool {
-		l := strings.ToLower(n)
+		l := nameKey(n) // look-alike letters and hidden characters don't make a new name
 		if reserved[l] {
 			return true
 		}
 		for x := range h.clients {
-			if x != c && x.joined && strings.ToLower(x.person.Name) == l {
+			if x != c && x.joined && nameKey(x.person.Name) == l {
 				return true
 			}
 		}
@@ -953,6 +971,14 @@ func (h *Hub) startAt(c *client, name string, x, y float64) (float64, float64, b
 	}
 	if s, ok := h.lastSeen[seenKey(c, name)]; ok && time.Since(s.At) < reconnectWithin && math.Hypot(x-s.X, y-s.Y) <= walkBurst+playerSpeed*time.Since(s.At).Seconds() {
 		return x, y, false
+	}
+	// a reconnect whose old connection hasn't closed yet (Wi-Fi changed,
+	// the laptop slept): it may come back where that one stands
+	for x2 := range h.clients {
+		if x2 != c && x2.joined && x2.banKey == c.banKey && nameKey(x2.person.Name) == nameKey(name) &&
+			math.Hypot(x-x2.person.X, y-x2.person.Y) <= walkBurst {
+			return x, y, false
+		}
 	}
 	return 241, 108, true
 }

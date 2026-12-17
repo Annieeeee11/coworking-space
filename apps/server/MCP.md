@@ -61,7 +61,7 @@ For an office deployed with `--public`, for example on Render, point `--office` 
 claude mcp add coworking -- /absolute/path/coworking-space mcp --office https://<app>.onrender.com
 ```
 
-The key is your own key file: the one your reporter uses when you run `coworking-space --join https://<app>.onrender.com ...`. It is the default `--key-file`, so you usually don't need to pass it. For an office that isn't on this machine, the tool uses the same per-office key your reporter uses there (derived from your key file and the office's address), so give `--office` the same address you give `--join`. In public mode the office trusts no address, only the key. So:
+The key is your own key file: the one your reporter uses when you run `coworking-space --join https://<app>.onrender.com ...`. It is the default `--key-file`, so you usually don't need to pass it. The tool never sends your key file's key itself, only the per-office key made from it and the office's address (the same one your reporter uses there), so give `--office` the same address you give `--join`. Your own office recognises its host's per-office key at any address you reach it by. In public mode the office trusts no address, only the key. So:
 
 - `post_chat` works once your reporter is connected, because the office needs to know your name.
 - `message_agent` works for the agents your reporter streams in.

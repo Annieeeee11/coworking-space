@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -283,8 +284,11 @@ func withTLS(databaseURL string) string {
 	if q.Get("sslmode") != "" {
 		return databaseURL
 	}
-	if h := u.Hostname(); h == "localhost" || h == "127.0.0.1" || h == "::1" {
-		return databaseURL // a database on this machine: nothing to protect on the wire
+	h := u.Hostname()
+	if ip := net.ParseIP(h); h == "localhost" || !strings.Contains(h, ".") || (ip != nil && (ip.IsLoopback() || ip.IsPrivate())) {
+		// this machine, a Docker service name or a private network: often
+		// without TLS, and not the open internet
+		return databaseURL
 	}
 	q.Set("sslmode", "require")
 	u.RawQuery = q.Encode()

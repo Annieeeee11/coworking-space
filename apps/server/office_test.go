@@ -102,7 +102,8 @@ func TestReporterRoundTrip(t *testing.T) {
 	aliceSnd.mu.Lock()
 	got := strings.Join(aliceSnd.sent, "|")
 	aliceSnd.mu.Unlock()
-	if got != "s-1: hi from alice" {
+	// the reporter labels it itself: the office could leave out its own label
+	if !strings.HasPrefix(got, "s-1: [sent from the office at 127.0.0.1:") || !strings.HasSuffix(got, "] hi from alice") {
 		t.Errorf("alice's AO got %q", got)
 	}
 	// Her AO failing comes back as the error.
@@ -413,7 +414,7 @@ func TestReporterRunsOnlyItsOwnAgents(t *testing.T) {
 	}
 	snd.mu.Lock()
 	defer snd.mu.Unlock()
-	if strings.Join(snd.sent, "|") != "s-1: hi" {
+	if got := strings.Join(snd.sent, "|"); !strings.HasPrefix(got, "s-1: [sent from the office at ") || !strings.HasSuffix(got, "] hi") {
 		t.Errorf("AO got %q", snd.sent)
 	}
 }
@@ -430,6 +431,8 @@ func TestReporterInputIsChecked(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	browser := dialHub(t, srv.URL+"/ws")
+	browser.send(map[string]any{"type": "join", "name": "watcher"}) // live updates go to people who joined
+	browser.until("you")
 
 	rep, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/reporter", nil)
 	if err != nil {

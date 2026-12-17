@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,9 +79,34 @@ func TestAPIPeopleAndChatHistory(t *testing.T) {
 	if code, body = get("?channel=office&limit=1"); strings.Contains(body, "office b") || !strings.Contains(body, "office c") {
 		t.Errorf("limit 1: %d %s", code, body)
 	}
-	if code, body = get("?channel=room:huddle-a"); code != 200 || !strings.Contains(body, "room talk") || strings.Contains(body, "office a") {
+	// a room's chat: not for anyone who asks, only the office's own tools
+	if code, body = get("?channel=room:huddle-a"); code != http.StatusForbidden || strings.Contains(body, "room talk") {
+		t.Errorf("room chat without a key: %d %s", code, body)
+	}
+	withKey := func(q string) (int, string) {
+		req := httptest.NewRequest("GET", "/api/chat"+q, nil)
+		req.RemoteAddr, req.Host = "8.8.8.8:1", "localhost:8040"
+		req.Header.Set("X-Office-Key", "host-key-0123456789")
+		rr := httptest.NewRecorder()
+		a.Chat(rr, req)
+		return rr.Code, rr.Body.String()
+	}
+	if code, body = withKey("?channel=room:huddle-a"); code != 200 || !strings.Contains(body, "room talk") || strings.Contains(body, "office a") {
 		t.Errorf("room chat: %d %s", code, body)
 	}
+	a.Hub.mu.Lock()
+	a.Hub.locks["huddle-a"] = map[string]bool{}
+	a.Hub.mu.Unlock()
+	if code, _ = withKey("?channel=room:huddle-a"); code != http.StatusForbidden {
+		t.Errorf("a locked room's chat was served: %d", code)
+	}
+	a.Hub.addChat(Person{ID: "x", Name: "ana"}, "room:huddle-a", "locked talk")
+	if strings.Contains(fmt.Sprint(a.Hub.RoomHistory("huddle-a")), "locked talk") {
+		t.Error("a locked room's chat was kept")
+	}
+	a.Hub.mu.Lock()
+	delete(a.Hub.locks, "huddle-a")
+	a.Hub.mu.Unlock()
 	for _, q := range []string{"", "?channel=room:huddle-a", "?channel=dm", "?channel=room:nowhere", "?channel=" + cy.self} {
 		code, body := get(q)
 		if strings.Contains(body, "secret dm") {

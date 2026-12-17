@@ -100,6 +100,7 @@ type Office struct {
 	// host's own, and each teammate's from the first reporter that brought
 	// it (kept after it leaves, so nobody else can take that id meanwhile).
 	hostKey [32]byte
+	hostRaw string // the host's key itself, only to recognise its per-office keys
 	hasHost bool
 	keys    map[string][32]byte // by owner id
 
@@ -140,7 +141,22 @@ func NewOffice(host Owner, policy string, hub *Hub, local localRoster, localSnd 
 
 // SetHostKey lets the host's own personal link prove it is the host.
 func (o *Office) SetHostKey(key string) {
-	o.hostKey, o.hasHost = keyHash(key), true
+	o.hostKey, o.hostRaw, o.hasHost = keyHash(key), key, true
+}
+
+// CanonicalKey turns the host's per-office key for this address (what the
+// MCP tool sends: see OfficeKey) into the host key itself, so tools never
+// need to send the host key over the wire. host is the request's Host.
+// Any other key comes back as it is.
+func (o *Office) CanonicalKey(key, host string) string {
+	if !o.hasHost || key == "" || host == "" || len(key) != 32 {
+		return key
+	}
+	want := OfficeKey(o.hostRaw, "http://"+host)
+	if subtle.ConstantTimeCompare([]byte(key), []byte(want)) == 1 {
+		return o.hostRaw
+	}
+	return key
 }
 
 // owns reports whether key is the real key of owner id: the full fingerprint
@@ -208,6 +224,7 @@ func (o *Office) FromLocal(v any) {
 	switch e := v.(type) {
 	case Activity:
 		e.Owner = o.Host.Name
+		e.Snippet = "" // what the host and their agents said stays on this machine, as a teammate's does
 		o.hub.Broadcast(e)
 	case map[string]any:
 		if e["type"] == "roster" {
@@ -308,16 +325,16 @@ func (o *Office) Resolve(key string, ip net.IP) (Owner, bool) {
 }
 
 func (o *Office) uniqueName(name, id string) string {
-	name = clipRunes(strings.Join(strings.Fields(name), " "), 16)
+	name = cleanName(name, 16)
 	if name == "" {
 		name = "teammate"
 	}
 	taken := func(n string) bool {
-		if strings.EqualFold(n, o.Host.Name) {
+		if nameKey(n) == nameKey(o.Host.Name) {
 			return true
 		}
 		for oid, r := range o.remotes {
-			if oid != id && strings.EqualFold(r.owner.Name, n) {
+			if oid != id && nameKey(r.owner.Name) == nameKey(n) {
 				return true
 			}
 		}

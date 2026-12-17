@@ -67,6 +67,15 @@ func (h *Hub) knownKey(key string) bool {
 	return ok && (o.ID == h.HostID || o.Name != "")
 }
 
+// keyFor is key as the office knows it: a tool's per-office key for the host
+// becomes the host key (see Office.CanonicalKey).
+func (h *Hub) keyFor(r *http.Request, key string) string {
+	if h.CanonKey == nil {
+		return key
+	}
+	return h.CanonKey(strings.TrimSpace(key), r.Host)
+}
+
 // trustedHost is this machine when the office trusts loopback.
 func (h *Hub) trustedHost(r *http.Request) bool {
 	o, ok := h.resolve("", remoteIP(r))
@@ -81,7 +90,7 @@ func (h *Hub) canEnter(r *http.Request, acct Profile) bool {
 	member := login != "" && (h.Admins[login] || h.members[login])
 	removed := login != "" && !member && h.removed[login]
 	h.mu.Unlock()
-	if !only || member || h.trustedHost(r) || h.knownKey(r.Header.Get("X-Office-Key")) {
+	if !only || member || h.trustedHost(r) || h.knownKey(h.keyFor(r, r.Header.Get("X-Office-Key"))) {
 		return true
 	}
 	if removed {
@@ -95,6 +104,10 @@ func (h *Hub) canEnter(r *http.Request, acct Profile) bool {
 func (h *Hub) Gate(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		acct, _ := h.Auth.Account(r)
+		if h.kickedRequest(r, acct) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "an admin removed you from the office for a while"})
+			return
+		}
 		if !h.canEnter(r, acct) {
 			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "this office is members only"})
 			return
@@ -127,6 +140,7 @@ func (h *Hub) Enter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	byInvite := req.Invite != "" && subtle.ConstantTimeCompare([]byte(strings.TrimSpace(req.Invite)), []byte(invite)) == 1
+	req.Key = h.keyFor(r, strings.TrimSpace(req.Key))
 	if byInvite && h.wasRemoved(acct.Login) && !h.knownKey(req.Key) {
 		// the link they saved can't undo an admin removing them
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "an admin removed you from this office: ask them to add you back"})
@@ -136,7 +150,7 @@ func (h *Hub) Enter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "that invite link is old or wrong: ask an admin for a new one"})
 		return
 	}
-	if byInvite && acct.Login != "" { // signed in: keep them as a member
+	if byInvite && acct.Login != "" && !h.wasRemoved(acct.Login) { // signed in: keep them as a member (a key gets a removed one in, never back on the list)
 		h.addMember(acct.Login, "invite link")
 	}
 	// A member gets in by their login, so no pass: removing them then shuts
@@ -146,6 +160,9 @@ func (h *Hub) Enter(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
+
+// maxRemoved caps the removed list (it's saved as one setting).
+const maxRemoved = 1000
 
 // wasRemoved reports whether an admin removed login (and hasn't added it back).
 func (h *Hub) wasRemoved(login string) bool {
@@ -296,15 +313,20 @@ func (h *Hub) setAccess(c *client, m *wsMsg) {
 			h.saveRemoved(store)
 		}
 	case "removeMember":
-		login := strings.ToLower(strings.TrimSpace(m.Text))
+		login := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(m.Text), "@"))
 		if !loginRe.MatchString(login) {
+			h.sendTo(c, map[string]any{"type": "modNote", "text": "That doesn't look like a GitHub login"})
 			return
 		}
 		h.mu.Lock()
 		delete(h.members, login)
-		if len(h.removed) < memberMax {
-			h.removed[login] = true // so their saved invite link can't add them back
+		for l := range h.removed { // full: forget someone removed long ago to make room
+			if len(h.removed) < maxRemoved {
+				break
+			}
+			delete(h.removed, l)
 		}
+		h.removed[login] = true // so their saved invite link can't add them back
 		h.mu.Unlock()
 		if store != nil {
 			store.push(func() error { return store.DeleteMember(login) }, "member")

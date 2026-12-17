@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -280,6 +279,8 @@ func TestDatabaseTLS(t *testing.T) {
 		"postgresql://u:p@db.example.com:6543/postgres":                 "postgresql://u:p@db.example.com:6543/postgres?sslmode=require",
 		"postgresql://u:p@db.example.com:6543/postgres?sslmode=disable": "postgresql://u:p@db.example.com:6543/postgres?sslmode=disable",
 		"postgres://u:p@localhost/x":                                    "postgres://u:p@localhost/x",
+		"postgres://u:p@db:5432/x":                                      "postgres://u:p@db:5432/x",
+		"postgres://u:p@10.0.0.4:5432/x":                                "postgres://u:p@10.0.0.4:5432/x",
 		"host=db user=u":                                                "host=db user=u",
 	} {
 		if got := withTLS(in); got != want {
@@ -367,31 +368,25 @@ func TestTURNLogins(t *testing.T) {
 	}
 }
 
-// On this machine the MCP tool sends the owner key, and falls back to the
-// derived one when that address turns out to be a tunnel to a teammate.
-func TestMCPKeyFallback(t *testing.T) {
-	if !onThisMachine("localhost:8040") || !onThisMachine("127.0.0.1:8040") || onThisMachine("203.0.113.5:8040") {
-		t.Fatal("onThisMachine is wrong about a plain address")
-	}
-	var seen []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen = append(seen, r.Header.Get("X-Office-Key"))
-		if r.Header.Get("X-Office-Key") != "derived" {
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "not yours"})
-			return
+// The MCP tool only sends the key made for the office's address; the host's
+// own office recognises its host's one, at whatever address it's reached.
+func TestHostPerOfficeKey(t *testing.T) {
+	office := NewOffice(Owner{ID: OwnerID("host-secret"), Name: "vaanya"}, "owner", NewHub(), emptyRoster{}, nil)
+	office.SetHostKey("host-secret")
+	for _, addr := range []string{"localhost:8040", "mybox.tail1234.ts.net:8040", "office.example.com"} {
+		k := OfficeKey("host-secret", "http://"+addr)
+		if got := office.CanonicalKey(k, addr); got != "host-secret" {
+			t.Errorf("%s: the host's per-office key wasn't recognised", addr)
 		}
-		writeJSON(w, 200, map[string]any{"people": []any{}})
-	}))
-	defer srv.Close()
-	s := &mcpServer{Office: srv.URL, Key: "owner", altKey: "derived"}
-	if _, err := s.people(context.Background()); err != nil {
-		t.Fatal(err)
+		if got := office.CanonicalKey(k, "other.example:8040"); got != k {
+			t.Errorf("%s: a key made for another address was taken", addr)
+		}
 	}
-	if _, err := s.people(context.Background()); err != nil {
-		t.Fatal(err)
+	if got := office.CanonicalKey(OfficeKey("someone-else", "http://localhost:8040"), "localhost:8040"); got == "host-secret" {
+		t.Error("someone else's key became the host key")
 	}
-	if strings.Join(seen, ",") != "owner,derived,derived" {
-		t.Fatalf("keys sent: %v", seen)
+	if k := OfficeKey("host-secret", "https://office.example.com"); office.CanonicalKey(k, "office.example.com") != "host-secret" {
+		t.Error("https and the default port should give the same key")
 	}
 }
 
@@ -405,5 +400,153 @@ func TestNoFolderListings(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("%s = %d, want %d", path, rec.Code, want)
 		}
+	}
+}
+
+// The reporter turns prompts away when asked to, when too long, and past
+// its rate limit, whatever the office sends.
+func TestReporterGuardsPrompts(t *testing.T) {
+	r := &Reporter{}
+	if why := r.refusePrompt(strings.Repeat("x", maxPromptRunes+1)); why == "" {
+		t.Error("an over-long prompt went through")
+	}
+	for i := 0; i < promptsPerMinute; i++ {
+		if why := r.refusePrompt("hi"); why != "" {
+			t.Fatalf("prompt %d refused: %s", i, why)
+		}
+		<-r.sends // delivered
+	}
+	if why := r.refusePrompt("hi"); why == "" {
+		t.Error("the rate limit let one more through")
+	}
+	if why := (&Reporter{NoPrompts: true}).refusePrompt("hi"); why == "" {
+		t.Error("--no-prompts let a prompt through")
+	}
+	busy := &Reporter{}
+	for i := 0; i < maxSending; i++ {
+		busy.refusePrompt("hi")
+	}
+	if why := busy.refusePrompt("hi"); why == "" {
+		t.Error("more prompts than delivery slots went through at once")
+	}
+}
+
+// A connection that never joins gets the office's map and agents, but not
+// who is here, the chat, call servers or anything live.
+func TestNothingBeforeJoining(t *testing.T) {
+	h, srv := newModOffice(t)
+	h.TURN = &TURN{URLs: []string{"turn:relay.example:3478"}, Secret: "s"}
+	ana := joinAs(t, srv, "ana", "")
+	ana.send(map[string]any{"type": "chat", "channel": "office", "text": "secret plans"})
+	ana.until("chat")
+
+	conn, _, err := websocketDial(srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var hello map[string]any
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if err := conn.ReadJSON(&hello); err != nil || hello["type"] != "hello" {
+		t.Fatalf("hello: %v %v", hello, err)
+	}
+	for _, k := range []string{"people", "chat", "ice"} {
+		if _, ok := hello[k]; ok {
+			t.Errorf("hello before joining has %q", k)
+		}
+	}
+	ana.send(map[string]any{"type": "chat", "channel": "office", "text": "more secrets"})
+	ana.until("chat")
+	conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	var m map[string]any
+	if err := conn.ReadJSON(&m); err == nil {
+		t.Fatalf("a watcher that never joined got %v", m["type"])
+	}
+
+	// joining brings it all
+	ben := dialHub(t, srv.URL)
+	ben.send(map[string]any{"type": "join", "name": "ben"})
+	st := ben.until("state")
+	if chat, _ := st["chat"].([]any); len(chat) != 2 || st["ice"] == nil || len(st["people"].([]any)) < 1 {
+		t.Fatalf("state = %v", st)
+	}
+}
+
+// Kicking someone signed in doesn't shut out others already signed in on
+// their network, nor anyone behind a tunnel that hides addresses.
+func TestAddressHolds(t *testing.T) {
+	h := NewHub()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sawAccount("gh:teammate")
+	time.Sleep(5 * time.Millisecond)
+	h.bans["ip:9.9.9.9"] = time.Now().Add(kickFor) // someone on 9.9.9.9 was kicked
+	time.Sleep(5 * time.Millisecond)
+	h.sawAccount("gh:new")
+	teammate := &client{account: Profile{ID: "gh:teammate"}, banKey: "gh:teammate", ipKey: "ip:9.9.9.9"}
+	fresh := &client{account: Profile{ID: "gh:new"}, banKey: "gh:new", ipKey: "ip:9.9.9.9"}
+	if h.addressHeld(teammate, h.bans, kickFor) {
+		t.Error("a teammate already signed in on that network was shut out")
+	}
+	if !h.addressHeld(fresh, h.bans, kickFor) {
+		t.Error("an account first seen after the kick got in")
+	}
+	loopbackShared = true
+	defer func() { loopbackShared = false }()
+	h.bans["ip:127.0.0.1"] = time.Now().Add(kickFor)
+	if h.addressHeld(&client{account: Profile{ID: "gh:x"}, banKey: "gh:x", ipKey: "ip:127.0.0.1"}, h.bans, kickFor) {
+		t.Error("everyone behind a tunnel shares 127.0.0.1: it can't hold anyone")
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "[2001:db8:1:2:aaaa::1]:5000"
+	if k := banKey(Profile{}, r); k != "ip:2001:db8:1:2::/64" {
+		t.Errorf("IPv6 address key = %s", k)
+	}
+}
+
+// Hidden characters are dropped, and look-alike names clash.
+func TestNameLookalikes(t *testing.T) {
+	if got := cleanName("ali​ce‮", 20); got != "alice" {
+		t.Errorf("cleanName = %q", got)
+	}
+	if got := cleanChat("see ‮gnp.exe‬ here 👩‍💻"); strings.ContainsRune(got, '‮') || !strings.Contains(got, "👩‍💻") {
+		t.Errorf("cleanChat = %q", got)
+	}
+	for _, n := range []string{"Аlice", "ALICE", "Ａｌｉｃｅ", "AIice", "álice"} {
+		if nameKey(n) != nameKey("alice") {
+			t.Errorf("%q passes for alice's name but doesn't clash", n)
+		}
+	}
+	if nameKey("bob") == nameKey("alice") {
+		t.Error("different names clash")
+	}
+	h := NewHub()
+	ana := &client{joined: true, person: Person{Name: "alice"}}
+	h.clients[ana] = true
+	if got := h.freeName(&client{}, "Аlice", nil); got == "Аlice" {
+		t.Error("a Cyrillic look-alike took an online name")
+	}
+}
+
+// A reconnect whose old connection is still open comes back where it was;
+// a removed member's key gets them in but never back on the member list.
+func TestReconnectAndRemovalEdges(t *testing.T) {
+	walkLimits = true
+	defer func() { walkLimits = false }()
+	h := NewHub()
+	old := &client{joined: true, banKey: "ip:1.2.3.4", person: Person{Name: "ana", X: 700, Y: 300}}
+	h.clients[old] = true
+	if _, _, moved := h.startAt(&client{banKey: "ip:1.2.3.4"}, "ana", 702, 300); moved {
+		t.Error("a reconnect before the old connection closed was put on the rug")
+	}
+	if _, _, moved := h.startAt(&client{banKey: "ip:5.6.7.8"}, "ana", 702, 300); !moved {
+		t.Error("someone else could start next to ana by using her name")
+	}
+
+	boss := &client{admin: true, person: Person{Name: "boss"}}
+	h.setAccess(boss, &wsMsg{Action: "addMember", Text: "bob"})
+	h.setAccess(boss, &wsMsg{Action: "removeMember", Text: "@Bob"})
+	if h.members["bob"] || !h.removed["bob"] {
+		t.Fatalf("removing @Bob: members=%v removed=%v", h.members, h.removed)
 	}
 }

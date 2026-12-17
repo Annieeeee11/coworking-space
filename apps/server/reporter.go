@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 )
@@ -24,10 +25,25 @@ type Reporter struct {
 	Key    string
 	Token  string // the hub's join token, needed for public hubs
 	Sender Sender
-	mu     sync.Mutex
-	conn   *websocket.Conn
-	views  func() []BotView
+	// NoPrompts turns away every prompt from the office: the teammate's
+	// agents show there, but whoever runs the office can't message them.
+	NoPrompts bool
+	mu        sync.Mutex
+	conn      *websocket.Conn
+	views     func() []BotView
+	sends     chan struct{} // prompts being delivered right now (see maxSending)
+	sent      []time.Time   // recent prompts, for the rate limit
 }
+
+// The office runs on someone else's machine, so the reporter guards its
+// own agents: prompts are size-capped, rate-limited and labelled by the
+// reporter itself (an office could leave out its own label).
+const (
+	reporterReadLimit = 64 << 10 // largest message taken from the office
+	maxPromptRunes    = 8000
+	maxSending        = 4  // prompts delivered at once
+	promptsPerMinute  = 20 // across all of this machine's agents
+)
 
 func reporterWSURL(hub string) (string, error) {
 	u, err := url.Parse(strings.TrimRight(hub, "/"))
@@ -119,6 +135,7 @@ func (r *Reporter) Run(ctx context.Context) {
 
 func (r *Reporter) readLoop(ctx context.Context, conn *websocket.Conn) {
 	go func() { <-ctx.Done(); conn.Close() }()
+	conn.SetReadLimit(reporterReadLimit) // a huge message from the office can't fill memory
 	for {
 		var m reporterMessage
 		if err := conn.ReadJSON(&m); err != nil {
@@ -128,7 +145,7 @@ func (r *Reporter) readLoop(ctx context.Context, conn *websocket.Conn) {
 		case "welcome":
 			log.Printf("joined the office as %q. To message your agents there, open:\n    %s/?key=%s", m.Owner.Name, strings.TrimRight(r.HubURL, "/"), r.Key)
 		case "error":
-			log.Printf("hub refused: %s", m.Error)
+			log.Printf("hub refused: %q", clipRunes(m.Error, 300)) // quoted: no terminal control codes from the office
 		case "prompt":
 			if !r.isMine(m.ID) {
 				// only agents this machine listed: the hub can't reach any
@@ -136,10 +153,15 @@ func (r *Reporter) readLoop(ctx context.Context, conn *websocket.Conn) {
 				r.send(map[string]any{"type": "result", "req": m.Req, "ok": false, "error": "not one of this machine's agents"})
 				continue
 			}
+			if why := r.refusePrompt(m.Message); why != "" {
+				r.send(map[string]any{"type": "result", "req": m.Req, "ok": false, "error": why})
+				continue
+			}
 			go func(m reporterMessage) {
+				defer func() { <-r.sends }()
 				pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 				defer cancel()
-				err := r.Sender.Send(pctx, m.ID, m.Message)
+				err := r.Sender.Send(pctx, m.ID, "[sent from the office at "+officeHost(r.HubURL)+"] "+m.Message)
 				res := map[string]any{"type": "result", "req": m.Req, "ok": err == nil}
 				if err != nil {
 					res["error"] = err.Error()
@@ -148,6 +170,40 @@ func (r *Reporter) readLoop(ctx context.Context, conn *websocket.Conn) {
 			}(m)
 		}
 	}
+}
+
+// refusePrompt says why a prompt from the office is turned away, or "" to
+// deliver it; when it returns "", a delivery slot is taken (free it after).
+func (r *Reporter) refusePrompt(msg string) string {
+	switch {
+	case r.NoPrompts:
+		return "this teammate doesn't take prompts from the office"
+	case strings.TrimSpace(msg) == "" || utf8.RuneCountInString(msg) > maxPromptRunes:
+		return "empty or too long"
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	recent := r.sent[:0]
+	for _, t := range r.sent {
+		if now.Sub(t) < time.Minute {
+			recent = append(recent, t)
+		}
+	}
+	r.sent = recent
+	if len(r.sent) >= promptsPerMinute {
+		return "too many prompts: try again in a minute"
+	}
+	if r.sends == nil {
+		r.sends = make(chan struct{}, maxSending)
+	}
+	select {
+	case r.sends <- struct{}{}:
+	default:
+		return "busy delivering other prompts: try again"
+	}
+	r.sent = append(r.sent, now)
+	return ""
 }
 
 // isMine reports whether id is one of the agents this reporter listed.

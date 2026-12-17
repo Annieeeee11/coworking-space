@@ -377,6 +377,9 @@ Then join your office:
   key in it is made for that one office, so each office you join gets its own link.
 - **Teammates** run the same command with their own `--name`. Give them the join token
   privately.
+- **Prompts from the office.** Whoever runs the office can message your agents. Your
+  reporter labels every prompt with the office's address, caps its size and rate, and
+  `--no-prompts` turns them off entirely (your agents still show).
 - **In the office,** the welcome screen and the Agents pane (`G`) show these steps with
   your office's address filled in.
 - **A binary saved from a browser** isn't signed by Apple, so macOS blocks it. Verify it
@@ -494,6 +497,19 @@ and states. The hub only reaches your agents through your own owner key.
 - **Browser headers.** Every page has a Content-Security-Policy, can't be framed by other
   sites, and sends no referrer.
 - **Personal links** ask before replacing a key the browser already has.
+- **Before joining,** a browser only gets the map and the agents. Who is here, the chat
+  and call servers come once its join passes the kick check, and only people who joined
+  get live updates. Kicked people are also refused by the read-only API.
+- **Room chat.** A locked room's chat isn't kept, so nobody reads the meeting after the
+  lock clears. Over the API, a room's chat is only for the office's own tools, by key,
+  and never while locked.
+- **What visitors see.** The office sends no text from the host's agents and no prompt
+  text in the walk-over bubble. Agent names, tasks and projects are shown to everyone in
+  the office by design.
+- **Names** are compared without hidden characters, letter case or look-alike letters
+  (Cyrillic "А" for "A"); chat and signs drop direction overrides.
+- **MCP** never sends your key file's key: only the per-office key, which your own office
+  also recognises.
 - **Database.** A Postgres URL with no `sslmode` is made to require TLS.
 - **Walking.** The office moves a browser only about as fast as walking, and a new
   connection starts on the welcome rug, at its desk or where it just was, so nobody can

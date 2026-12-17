@@ -276,21 +276,23 @@ func TestDesksMediaAndRTC(t *testing.T) {
 	a.send(map[string]any{"type": "join", "name": "ana", "desk": true})
 	a.until("you") // ana is in before ben asks for a desk
 	b.send(map[string]any{"type": "join", "name": "ben", "desk": true})
+	// ben's first people list (he only gets them once he's in) has both
 	var me map[string]any
 	b.match("people", func(m map[string]any) bool {
+		ben := false
 		for _, p := range m["people"].([]any) {
-			if pp := p.(map[string]any); pp["name"] == "ana" {
+			pp := p.(map[string]any)
+			if pp["name"] == "ana" {
 				me = pp
-				return true
 			}
+			ben = ben || pp["name"] == "ben"
 		}
-		return false
+		return me != nil && ben
 	})
 	sx, sy := Desks[0].Seat()
 	if me["desk"] != float64(0) || me["x"] != sx || me["y"] != sy {
 		t.Fatalf("ana should start at desk 0's seat: %v", me)
 	}
-	b.peopleState(func(s map[string]string) bool { return s["ben"] != "" })
 
 	// mic/cam state is broadcast
 	a.send(map[string]any{"type": "media", "mic": true, "cam": false})

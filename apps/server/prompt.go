@@ -191,13 +191,14 @@ func (p *PromptHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "no live session " + req.ID})
 		return
 	}
-	if !p.Office.CanMessage(bot, strings.TrimSpace(req.Key), ip) {
+	if !p.Office.CanMessage(bot, p.Office.CanonicalKey(strings.TrimSpace(req.Key), r.Host), ip) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "only " + bot.Owner + " can message " + bot.Name})
 		return
 	}
 	from := p.Hub.PersonName(req.PersonID)
-	// Everyone else in the office sees the walk-over; the sender already did it.
-	p.Hub.Broadcast(map[string]any{"type": "visit", "personId": req.PersonID, "botId": bot.ID, "clip": Clip(req.Prompt)})
+	// Everyone else in the office sees the walk-over; the sender already did
+	// it. Not what was said: a prompt is between its sender and the agent.
+	p.Hub.Broadcast(map[string]any{"type": "visit", "personId": req.PersonID, "botId": bot.ID})
 
 	msg := req.Prompt
 	if !ip.IsLoopback() && from != "" {
@@ -238,9 +239,6 @@ func (p *PromptHandler) logWake(b BotView, prompt, from string, err error) {
 	f.Write(append(line, '\n'))
 	f.Close()
 }
-
-// Clip is the one-line, ~22 character version shown in a speech bubble.
-func Clip(s string) string { return clipRunes(Snippet(s), 22) }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")

@@ -100,9 +100,14 @@ jobs:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           case "$TAG" in v[0-9]*) ;; *) echo "tag must look like v0.1.0, got: $TAG"; exit 1 ;; esac
-          # a published release is never changed: its files must keep matching its source
-          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release $TAG already exists: tag a new version instead of replacing its files"; exit 1
+          # a published release is never changed: its files must keep matching its source.
+          # A draft is what a run that failed halfway left behind: start it over.
+          if draft=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null); then
+            if [ "$draft" = "true" ]; then
+              gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --yes
+            else
+              echo "release $TAG already exists: tag a new version instead of replacing its files"; exit 1
+            fi
           fi
           # run by hand, an existing tag must point at the commit that was built
           if sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha 2>/dev/null) && [ "$sha" != "$GITHUB_SHA" ]; then
@@ -117,4 +122,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
-        run: gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --target "$GITHUB_SHA"
+        run: |
+          # upload everything to a draft, then publish it in one step, so
+          # releases/latest never points at a release with missing files
+          gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --target "$GITHUB_SHA" --draft
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
