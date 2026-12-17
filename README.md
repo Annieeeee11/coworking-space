@@ -284,7 +284,8 @@ office, read and post chat, and message your agents. See
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | turn on Sign in with GitHub |
 | `SESSION_SECRET` | signs the sign-in cookie |
 | `ADMINS` | GitHub logins with admin rights, comma-separated |
-| `ICE_SERVERS` | JSON list of WebRTC ICE servers (default: Google STUN); add a TURN server for strict networks |
+| `ICE_SERVERS` | JSON list of WebRTC ICE servers (default: Google STUN). Don't put a TURN password here: every visitor gets it |
+| `TURN_URLS`, `TURN_SECRET` | a TURN relay for strict networks (coturn `static-auth-secret`): each visitor gets a login of their own that runs out after 12 hours |
 
 **Where data is kept**
 
@@ -494,8 +495,14 @@ and states. The hub only reaches your agents through your own owner key.
   sites, and sends no referrer.
 - **Personal links** ask before replacing a key the browser already has.
 - **Database.** A Postgres URL with no `sslmode` is made to require TLS.
+- **Walking.** The office moves a browser only about as fast as walking, and a new
+  connection starts on the welcome rug, at its desk or where it just was, so nobody can
+  jump next to someone to be heard.
+- **Calls** go peer to peer, so people in a call see each other's IP addresses, and the
+  default STUN server is Google's. Set `ICE_SERVERS` to use your own.
 - **Releases** are built with pinned actions, published files are never replaced, and each
-  binary has a signed build attestation (`gh attestation verify`).
+  binary has a signed build attestation (`gh attestation verify`). The Docker image's
+  bases are pinned by digest; Dependabot proposes updates weekly.
 
 ---
 

@@ -202,6 +202,8 @@ func TestHandsAndTimer(t *testing.T) {
 	// timer message ana sees is her own stop, so ben's did nothing)
 	ben.send(map[string]any{"type": "timer", "seconds": 0})
 	ben.send(map[string]any{"type": "timer", "seconds": 60})
+	ben.send(map[string]any{"type": "chat", "channel": "office", "text": "sync"})
+	ben.until("chat") // ben's messages are handled before ana's stop below
 	ana.send(map[string]any{"type": "timer", "seconds": 0})
 	if m := ana.until("timer"); m["timer"] != nil || m["by"] != "ana" {
 		t.Fatalf("after ben's tries and ana's stop: %v", m)

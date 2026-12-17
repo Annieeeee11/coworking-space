@@ -1323,6 +1323,8 @@ function handle(msg) {
     case 'wave': onWave(msg); break;
     case 'locks': applyLocks(msg.locks); break;
     case 'map': applyMap(msg.objects); break;
+    // the office started us somewhere else (we asked for a spot we can't start at)
+    case 'place': if (me && Number.isFinite(msg.x) && Number.isFinite(msg.y)) { me.x = msg.x; me.y = msg.y; me.path = []; me.final = null; me.arrived = true; camReady = false; } break;
     case 'timer': if (msg.room === myRoom) ui.setTimer && ui.setTimer(msg.timer || null, msg.by || ''); break;
     case 'kicked': stopped = true; if (ws) { ws.onclose = null; ws.close(); } ui.kicked && ui.kicked(msg.by || '', msg.minutes || 10); break;
     case 'muted': ui.muted && ui.muted(!!msg.on, msg.by || ''); break;

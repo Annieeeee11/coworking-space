@@ -184,7 +184,10 @@ func (h *Hub) isMember(login string) bool {
 
 // clientMayStay re-checks a connected visitor after the rules change.
 func (h *Hub) clientMayStay(c *client) bool {
-	return c.admin || c.keyOK || c.req == nil || h.canEnter(c.req, c.account)
+	h.mu.Lock()
+	ok := c.admin || c.keyOK || c.req == nil
+	h.mu.Unlock()
+	return ok || h.canEnter(c.req, c.account)
 }
 
 // dropOutsiders closes the connections of everyone the rules now keep out.
@@ -266,7 +269,9 @@ func (h *Hub) setAccess(c *client, m *wsMsg) {
 			store.push(func() error { return store.SaveSetting("members_only", v) }, "setting")
 		}
 		if m.On {
+			h.mu.Lock()
 			c.keyOK = true // whoever turned it on stays
+			h.mu.Unlock()
 		}
 		h.Broadcast(map[string]any{"type": "membersOnly", "on": m.On}) // so invite boxes say the right thing
 	case "newInvite":

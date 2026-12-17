@@ -222,9 +222,13 @@ func (o *Office) Route(id string) (BotView, func(ctx context.Context, msg string
 		oid, local := id[:dot], id[dot+1:]
 		o.mu.Lock()
 		r := o.remotes[oid]
+		var bots []BotView
+		if r != nil {
+			bots = r.bots // replaced whole on each roster, never changed in place
+		}
 		o.mu.Unlock()
 		if r != nil {
-			for _, b := range r.bots {
+			for _, b := range bots {
 				if b.ID == id {
 					return b, func(ctx context.Context, msg string) error { return o.sendRemote(ctx, r, local, msg) }, true
 				}

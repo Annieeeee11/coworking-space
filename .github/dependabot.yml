@@ -1,0 +1,13 @@
+# The Dockerfile's base images and the release workflow's actions are pinned to
+# exact digests and commits, so nothing changes under us. Dependabot opens a pull
+# request each week when a newer one is out, so the pins still get security fixes.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

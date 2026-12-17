@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -311,5 +314,96 @@ func TestRevokedIsCapped(t *testing.T) {
 	}
 	if n := len(a.revoked); n > maxRevoked {
 		t.Fatalf("revoked = %d", n)
+	}
+}
+
+// A browser can only move about as fast as walking, and a new connection
+// starts on the rug (or where it just was), not next to someone.
+func TestWalkingSpeed(t *testing.T) {
+	walkLimits = true
+	defer func() { walkLimits = false }()
+	h := NewHub()
+	c := &client{banKey: "ip:1.2.3.4", person: Person{Name: "ana", X: 241, Y: 108}}
+	if x, _ := c.walk(241+50, 108); x != 291 {
+		t.Fatalf("a short step was cut: %v", x)
+	}
+	if x, _ := c.walk(900, 108); x > 291+20 {
+		t.Fatalf("jumped across the map: %v", x)
+	}
+	if _, _, moved := h.startAt(c, "ana", 900, 400); !moved {
+		t.Fatal("a new connection started far from the rug")
+	}
+	if _, _, moved := h.startAt(c, "ana", 230, 100); moved {
+		t.Fatal("the rug should be fine")
+	}
+	c.person.X, c.person.Y = 900, 400
+	h.remember(c)
+	if _, _, moved := h.startAt(c, "ana", 905, 400); moved {
+		t.Fatal("reconnecting where you were should be fine")
+	}
+	if _, _, moved := h.startAt(c, "ben", 905, 400); !moved {
+		t.Fatal("someone else can't start at ana's spot")
+	}
+}
+
+// Each visitor gets a TURN login of their own that runs out.
+func TestTURNLogins(t *testing.T) {
+	h := NewHub()
+	if got := h.iceFor("p1"); len(got) != len(h.ICE) {
+		t.Fatalf("no relay set up: %v", got)
+	}
+	h.TURN = &TURN{URLs: []string{"turn:relay.example:3478"}, Secret: "s3cret"}
+	a, b := h.iceFor("p1"), h.iceFor("p2")
+	la, lb := a[len(a)-1].(map[string]any), b[len(b)-1].(map[string]any)
+	if la["credential"] == lb["credential"] || !strings.HasSuffix(la["username"].(string), ":p1") {
+		t.Fatalf("logins should be per visitor: %v %v", la, lb)
+	}
+	exp, _ := strconv.ParseInt(strings.SplitN(la["username"].(string), ":", 2)[0], 10, 64)
+	if left := time.Until(time.Unix(exp, 0)); left > turnTTL+time.Minute || left < turnTTL-time.Minute {
+		t.Fatalf("login runs out in %v", left)
+	}
+	if strings.Contains(fmt.Sprint(a), "s3cret") {
+		t.Fatal("the relay secret was handed out")
+	}
+}
+
+// On this machine the MCP tool sends the owner key, and falls back to the
+// derived one when that address turns out to be a tunnel to a teammate.
+func TestMCPKeyFallback(t *testing.T) {
+	if !onThisMachine("localhost:8040") || !onThisMachine("127.0.0.1:8040") || onThisMachine("203.0.113.5:8040") {
+		t.Fatal("onThisMachine is wrong about a plain address")
+	}
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("X-Office-Key"))
+		if r.Header.Get("X-Office-Key") != "derived" {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "not yours"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"people": []any{}})
+	}))
+	defer srv.Close()
+	s := &mcpServer{Office: srv.URL, Key: "owner", altKey: "derived"}
+	if _, err := s.people(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.people(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(seen, ",") != "owner,derived,derived" {
+		t.Fatalf("keys sent: %v", seen)
+	}
+}
+
+// Folders without a page aren't listed.
+func TestNoFolderListings(t *testing.T) {
+	dist := fstest.MapFS{"index.html": {Data: []byte("home")}, "_next/static/a.js": {Data: []byte("js")}, "about/index.html": {Data: []byte("about")}}
+	h := noListings(dist, http.FileServer(http.FS(dist)))
+	for path, want := range map[string]int{"/": 200, "/_next/static/": 404, "/_next/static/a.js": 200, "/about/": 200} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != want {
+			t.Errorf("%s = %d, want %d", path, rec.Code, want)
+		}
 	}
 }

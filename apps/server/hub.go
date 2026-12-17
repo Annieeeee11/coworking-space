@@ -84,16 +84,18 @@ func clampPos(x, y float64) (float64, float64) {
 }
 
 type client struct {
-	send      chan []byte
-	person    Person
-	joined    bool
-	account   Profile       // set when the browser is signed in
-	admin     bool          // decided at join, see isAdmin
-	banKey    string        // what a removal applies to, see banKey
-	ipKey     string        // their address as a ban key, to catch them signed out
-	keyOK     bool          // joined with the host's or a connected teammate's key
-	req       *http.Request // the websocket request, to re-check members-only
-	closeConn func()
+	send       chan []byte
+	person     Person
+	joined     bool
+	account    Profile       // set when the browser is signed in
+	admin      bool          // decided at join, see isAdmin
+	banKey     string        // what a removal applies to, see banKey
+	walkAt     time.Time     // see walk: when the walking allowance was last topped up
+	walkBudget float64       // px this browser may still move right now
+	ipKey      string        // their address as a ban key, to catch them signed out
+	keyOK      bool          // joined with the host's or a connected teammate's key
+	req        *http.Request // the websocket request, to re-check members-only
+	closeConn  func()
 }
 
 // deskKey is who a desk is kept for between visits: the account when signed
@@ -123,6 +125,7 @@ type Hub struct {
 	peopleMu      sync.Mutex
 	peoplePending bool                       // a coalesced people broadcast is on its way
 	ICE           []any                      // WebRTC ICE servers handed to browsers
+	TURN          *TURN                      // optional: a TURN relay with short-lived logins, see turn.go
 	profiles      *Profiles                  // signed-in people's saved name and look
 	locks         map[string]map[string]bool // locked room -> person ids allowed in
 	Admins        map[string]bool            // GitHub logins (lowercase) who are admins
@@ -130,6 +133,7 @@ type Hub struct {
 	bans          map[string]time.Time       // removed by an admin until
 	mutes         map[string]time.Time       // muted by an admin: ban key or address -> until when
 	timers        map[string]RoomTimer       // room id -> its countdown
+	lastSeen      map[string]seenAt          // where people were when they left, for a reconnect
 	mapObjs       []MapObject                // things placed with the map editor
 	membersOnly   bool                       // see members.go
 	invite        string                     // the current invite code
@@ -170,7 +174,7 @@ func NewHub() *Hub {
 	return &Hub{clients: map[*client]bool{}, roster: func() []BotView { return nil }, Mode: "live", Policy: "owner",
 		owners: func() []Owner { return nil }, resolve: func(string, net.IP) (Owner, bool) { return Owner{}, false },
 		repo: func() map[string]any { return nil }, roomChat: map[string][]ChatMessage{}, deskOf: map[string]int{}, ICE: defaultICE, profiles: NewProfiles(), locks: map[string]map[string]bool{},
-		Admins: map[string]bool{}, bans: map[string]time.Time{}, mutes: map[string]time.Time{}, timers: map[string]RoomTimer{},
+		Admins: map[string]bool{}, bans: map[string]time.Time{}, mutes: map[string]time.Time{}, lastSeen: map[string]seenAt{}, timers: map[string]RoomTimer{},
 		invite: newInvite(), members: map[string]bool{}, removed: map[string]bool{}, passSigner: &Auth{key: []byte(newInvite())}}
 }
 
@@ -357,7 +361,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ip := remoteIP(r)
 	hello, _ := json.Marshal(map[string]any{"type": "hello", "self": c.person.ID, "mode": h.Mode, "policy": h.Policy,
 		"bots": h.roster(), "owners": h.owners(), "people": h.People(), "repo": h.repo(), "chat": h.ChatHistory(), "rooms": Rooms,
-		"world": World, "desks": Desks, "ice": h.ICE, "locks": h.Locks(), "map": h.MapObjects(), "membersOnly": h.isMembersOnly()})
+		"world": World, "desks": Desks, "ice": h.iceFor(c.person.ID), "locks": h.Locks(), "map": h.MapObjects(), "membersOnly": h.isMembersOnly()})
 	c.send <- hello
 
 	done := make(chan struct{})
@@ -441,6 +445,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				dir = "down"
 			}
 			h.mu.Lock()
+			x, y = c.walk(x, y)
 			c.person.X, c.person.Y, c.person.Dir = x, y, dir
 			h.mu.Unlock()
 			h.Broadcast(map[string]any{"type": "pos", "id": c.person.ID, "x": x, "y": y, "dir": dir})
@@ -674,6 +679,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			}
 			admin := h.isAdmin(c, msg.Key, ip)
 			reserved := h.reservedNames(msg.Key, ip, admin)
+			placed := false // put somewhere other than where it asked
 			h.mu.Lock()
 			name = h.freeName(c, name, reserved)
 			// by account and by address, so signing in or out doesn't undo it
@@ -693,8 +699,15 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				c.person.Desk = h.assignDesk(c, c.deskKey(name))
 			}
 			c.person.Login = c.account.Login
+			if c.joined {
+				x, y = c.walk(x, y) // a rename or status change: no jumping across the map
+			} else if sx, sy, moved := h.startAt(c, name, x, y); moved {
+				x, y = sx, sy
+				placed = true
+			}
 			if msg.Desk && c.person.Desk >= 0 { // first visit this session: start at your desk
 				x, y = Desks[c.person.Desk].Seat()
+				placed = false // the browser jumps to its desk by itself
 			}
 			c.person.Name, c.person.Look, c.joined = name, look, true
 			c.person.X, c.person.Y, c.person.Dir = x, y, "down"
@@ -713,6 +726,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				you["owner"] = o
 			}
 			h.sendTo(c, you)
+			if placed {
+				h.sendTo(c, map[string]any{"type": "place", "x": x, "y": y})
+			}
 			if mutedNow {
 				h.sendTo(c, map[string]any{"type": "muted", "on": true})
 			}
@@ -727,6 +743,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	delete(h.clients, c)
 	wasJoined := c.joined
+	if wasJoined {
+		h.remember(c)
+	}
 	locksChanged := h.leftRoom(c.person.Room, c.person.ID)
 	h.mu.Unlock()
 	if locksChanged {
@@ -856,4 +875,84 @@ func (h *Hub) freeName(c *client, name string, reserved map[string]bool) string 
 			return n
 		}
 	}
+}
+
+// ---- walking ----
+
+// Everyone walks at playerSpeed (the browser's PLAYER_SPEED). The office
+// lets a browser move only about as far as walking allows, so a modified one
+// can't jump onto someone to be heard (and answered) without walking there.
+const (
+	playerSpeed = 62.0              // px a second
+	walkRate    = playerSpeed * 1.5 // allowance refill, with room for lag
+	walkBurst   = 100.0             // allowance saved up while standing (a lag spike)
+)
+
+// walkLimits is on except in tests that drop people straight into rooms.
+var walkLimits = true
+
+// walk moves c toward (x, y) by no more than its walking allowance.
+// Runs with h.mu held.
+func (c *client) walk(x, y float64) (float64, float64) {
+	if !walkLimits {
+		return x, y
+	}
+	now := time.Now()
+	if c.walkAt.IsZero() {
+		c.walkBudget = walkBurst
+	} else {
+		c.walkBudget = min(walkBurst, c.walkBudget+walkRate*now.Sub(c.walkAt).Seconds())
+	}
+	c.walkAt = now
+	dx, dy := x-c.person.X, y-c.person.Y
+	d := math.Hypot(dx, dy)
+	if d <= c.walkBudget {
+		c.walkBudget -= d
+		return x, y
+	}
+	k := c.walkBudget / d
+	c.walkBudget = 0
+	return c.person.X + dx*k, c.person.Y + dy*k
+}
+
+// seenAt is where someone stood when their connection closed.
+type seenAt struct {
+	X, Y float64
+	At   time.Time
+}
+
+const (
+	reconnectWithin = 3 * time.Minute
+	maxLastSeen     = 2000
+)
+
+func seenKey(c *client, name string) string { return c.banKey + "|" + strings.ToLower(name) }
+
+// remember keeps where c stood, so reconnecting puts them back there.
+// Runs with h.mu held.
+func (h *Hub) remember(c *client) {
+	if len(h.lastSeen) >= maxLastSeen {
+		for k, v := range h.lastSeen {
+			if time.Since(v.At) > reconnectWithin || len(h.lastSeen) >= maxLastSeen {
+				delete(h.lastSeen, k)
+			}
+		}
+	}
+	h.lastSeen[seenKey(c, c.person.Name)] = seenAt{c.person.X, c.person.Y, time.Now()}
+}
+
+// onRug reports whether (x, y) is on the welcome rug, where a page starts.
+func onRug(x, y float64) bool { return x >= 215 && x <= 267 && y >= 86 && y <= 126 }
+
+// startAt is where a new connection may start: the spot it asks for if
+// that's the welcome rug or near where it was before reconnecting, else
+// the rug. moved says it was put somewhere else. Runs with h.mu held.
+func (h *Hub) startAt(c *client, name string, x, y float64) (float64, float64, bool) {
+	if !walkLimits || onRug(x, y) {
+		return x, y, false
+	}
+	if s, ok := h.lastSeen[seenKey(c, name)]; ok && time.Since(s.At) < reconnectWithin && math.Hypot(x-s.X, y-s.Y) <= walkBurst+playerSpeed*time.Since(s.At).Seconds() {
+		return x, y, false
+	}
+	return 241, 108, true
 }

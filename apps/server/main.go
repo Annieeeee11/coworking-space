@@ -30,13 +30,29 @@ func frontend() http.Handler {
 	dist, err := fs.Sub(webFS, "web/dist")
 	if err == nil {
 		if _, err = fs.Stat(dist, "index.html"); err == nil {
-			return http.FileServer(http.FS(dist))
+			return noListings(dist, http.FileServer(http.FS(dist)))
 		}
 	}
 	page, _ := webFS.ReadFile("web/placeholder.html")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(page)
+	})
+}
+
+// noListings answers 404 for a folder with no index.html instead of the
+// file server's listing of everything in it.
+func noListings(dist fs.FS, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p := strings.Trim(r.URL.Path, "/"); p != "" {
+			if fi, err := fs.Stat(dist, p); err == nil && fi.IsDir() {
+				if _, err := fs.Stat(dist, p+"/index.html"); err != nil {
+					http.NotFound(w, r)
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -153,6 +169,13 @@ func main() {
 			log.Fatalf("ICE_SERVERS is not a JSON list: %v", err)
 		}
 		hub.ICE = ice
+		if strings.Contains(raw, "credential") {
+			log.Printf("ICE_SERVERS has a TURN password: every visitor is handed it. Use TURN_URLS and TURN_SECRET for logins that run out")
+		}
+	}
+	if urls, secret := os.Getenv("TURN_URLS"), os.Getenv("TURN_SECRET"); urls != "" && secret != "" {
+		hub.TURN = &TURN{URLs: strings.Split(urls, ","), Secret: secret}
+		log.Printf("TURN relay: on, with logins that run out after %s", turnTTL)
 	}
 	if *demo {
 		hub.Mode = "demo"
