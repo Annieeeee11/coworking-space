@@ -31,7 +31,8 @@ const get = useOffice.getState;
 
 const peers = new Map<string, Peer>();
 let gains: Record<string, number> = {}; // 0..1 per person, from the engine (distance, stage)
-const volumeOf = (id: string) => Math.max(0, Math.min(1, gains[id] ?? 1));
+// someone an admin muted is silent here whatever their browser sends
+const volumeOf = (id: string) => (get().people.some((p) => p.id === id && p.muted) ? 0 : Math.max(0, Math.min(1, gains[id] ?? 1)));
 let micTrack: MediaStreamTrack | null = null;
 let camTrack: MediaStreamTrack | null = null;
 let screenTrack: MediaStreamTrack | null = null;
@@ -152,6 +153,10 @@ async function onSignal(from: string, raw: unknown) {
       p = peers.get(from);
       if (p && p.pc.signalingState !== "stable") close(from); // a crossed offer: start over
       p = peers.get(from) ?? newPeer(from);
+      // candidates that came in while we waited to see them nearby
+      const early = waiting.get(from);
+      waiting.delete(from);
+      if (early) p.pending.push(...early);
       await p.pc.setRemoteDescription(data.sdp);
       // answer with our tracks on the offerer's transceivers
       const ts = p.pc.getTransceivers();
@@ -167,7 +172,14 @@ async function onSignal(from: string, raw: unknown) {
     }
     if (p) for (const c of p.pending.splice(0)) await p.pc.addIceCandidate(c).catch(() => {});
   } else if (data.candidate) {
-    if (!p) return;
+    if (!p) {
+      // the offer may still be waiting for their position: keep a few until then
+      const list = waiting.get(from) ?? [];
+      if (list.length < 50) list.push(data.candidate);
+      waiting.set(from, list);
+      setTimeout(() => waiting.get(from) === list && waiting.delete(from), 5000);
+      return;
+    }
     if (p.pc.remoteDescription) await p.pc.addIceCandidate(data.candidate).catch(() => {});
     else p.pending.push(data.candidate);
   }
@@ -177,6 +189,9 @@ function onGains(next: Record<string, number>) {
   gains = next;
   for (const p of peers.values()) p.audio.volume = volumeOf(p.id);
 }
+
+// connection candidates from callers whose offer is still waiting
+const waiting = new Map<string, RTCIceCandidateInit[]>();
 
 // who we offered to again after a hang-up, so a refusal doesn't loop
 const retried = new Set<string>();

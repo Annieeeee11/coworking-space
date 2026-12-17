@@ -894,7 +894,12 @@ function ownerColor(id) { const i = owners.findIndex((o) => o.id === id); return
 function canMessage(a) { return policy === 'anyone' || (myOwner && a.bot.ownerId === myOwner.id); }
 // A personal link (?key=…) marks this browser as the owner of that person's agents.
 if (params.get('key')) {
-  localStorage.setItem('cw.key', params.get('key'));
+  // A link carrying someone else's key would make this browser send your
+  // prompts to their agents, so never swap a key you have without asking.
+  const had = localStorage.getItem('cw.key'), next = params.get('key').trim();
+  if (!had || had === next || window.confirm('This link has a different personal key from the one this browser already uses.\n\nOnly use a link printed in your own terminal: a link someone else sends you could make your messages go to their agents.\n\nReplace your key with the one in this link?')) {
+    localStorage.setItem('cw.key', next);
+  }
   const q = new URLSearchParams(location.search); q.delete('key');
   history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
 }

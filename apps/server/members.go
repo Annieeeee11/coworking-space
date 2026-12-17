@@ -79,9 +79,13 @@ func (h *Hub) canEnter(r *http.Request, acct Profile) bool {
 	only, invite := h.membersOnly, h.invite
 	login := strings.ToLower(acct.Login)
 	member := login != "" && (h.Admins[login] || h.members[login])
+	removed := login != "" && !member && h.removed[login]
 	h.mu.Unlock()
 	if !only || member || h.trustedHost(r) || h.knownKey(r.Header.Get("X-Office-Key")) {
 		return true
+	}
+	if removed {
+		return false // a guest pass from before doesn't outlast being removed
 	}
 	c, err := r.Cookie(passCookie)
 	return err == nil && hmac.Equal([]byte(c.Value), []byte(h.passFor(invite)))
@@ -123,6 +127,11 @@ func (h *Hub) Enter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	byInvite := req.Invite != "" && subtle.ConstantTimeCompare([]byte(strings.TrimSpace(req.Invite)), []byte(invite)) == 1
+	if byInvite && h.wasRemoved(acct.Login) && !h.knownKey(req.Key) {
+		// the link they saved can't undo an admin removing them
+		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "an admin removed you from this office: ask them to add you back"})
+		return
+	}
 	if !byInvite && !h.knownKey(req.Key) && !h.canEnter(r, acct) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "that invite link is old or wrong: ask an admin for a new one"})
 		return
@@ -136,6 +145,30 @@ func (h *Hub) Enter(w http.ResponseWriter, r *http.Request) {
 		(&Auth{}).setCookie(w, r, passCookie, h.passFor(invite), "/", passMaxAge)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// wasRemoved reports whether an admin removed login (and hasn't added it back).
+func (h *Hub) wasRemoved(login string) bool {
+	login = strings.ToLower(login)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return login != "" && h.removed[login]
+}
+
+// saveRemoved stores the removed list; call it after changing h.removed.
+func (h *Hub) saveRemoved(store *ChatStore) {
+	if store == nil {
+		return
+	}
+	h.mu.Lock()
+	list := make([]string, 0, len(h.removed))
+	for l := range h.removed {
+		list = append(list, l)
+	}
+	h.mu.Unlock()
+	slices.Sort(list)
+	v := strings.Join(list, ",")
+	store.push(func() error { return store.SaveSetting("removed", v) }, "setting")
 }
 
 // isMember reports whether login is an admin or on the member list.
@@ -249,17 +282,32 @@ func (h *Hub) setAccess(c *client, m *wsMsg) {
 			h.sendTo(c, map[string]any{"type": "modNote", "text": "That doesn't look like a GitHub login"})
 			return
 		}
+		login := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(m.Text), "@"))
+		h.mu.Lock()
+		was := h.removed[login]
+		delete(h.removed, login) // an admin adding them back undoes the removal
+		h.mu.Unlock()
+		if was {
+			h.saveRemoved(store)
+		}
 	case "removeMember":
 		login := strings.ToLower(strings.TrimSpace(m.Text))
+		if !loginRe.MatchString(login) {
+			return
+		}
 		h.mu.Lock()
 		delete(h.members, login)
+		if len(h.removed) < memberMax {
+			h.removed[login] = true // so their saved invite link can't add them back
+		}
 		h.mu.Unlock()
 		if store != nil {
 			store.push(func() error { return store.DeleteMember(login) }, "member")
 		}
-		// members carry no pass, so they're out; one who first came in as a
-		// signed-out guest may still hold a guest pass
-		h.sendTo(c, map[string]any{"type": "modNote", "text": "Removed " + login + ". If they ever used the invite link while signed out, press New link too."})
+		h.saveRemoved(store)
+		// signed in, they're out for good; signed out they'd be any guest
+		// with the link, so New link is still the way to shut that door
+		h.sendTo(c, map[string]any{"type": "modNote", "text": "Removed " + login + ". The invite link can't add them back. If they might use it signed out, press New link too."})
 	default:
 		return
 	}
@@ -361,6 +409,11 @@ func (h *Hub) loadAccess(s *ChatStore) {
 	}
 	for _, l := range members {
 		h.members[l] = true
+	}
+	for _, l := range strings.Split(settings["removed"], ",") {
+		if l != "" && !h.members[l] {
+			h.removed[l] = true
+		}
 	}
 	invite := h.invite
 	h.mu.Unlock()

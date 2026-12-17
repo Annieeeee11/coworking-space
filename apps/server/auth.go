@@ -33,6 +33,7 @@ type Auth struct {
 
 	revokedMu sync.Mutex
 	revoked   map[string]int64 // signed-out session cookies -> when they'd have run out
+	swept     int64            // when revoked was last cleared of run-out entries
 	client    *http.Client
 	// GitHub endpoints, swapped out in tests
 	authorizeURL, tokenURL, userURL string
@@ -273,6 +274,10 @@ func (a *Auth) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// maxRevoked caps the signed-out list, so signing in and out in a loop can't
+// fill memory or slow every request down.
+const maxRevoked = 20000
+
 // revoke turns a session cookie off for good (until the server restarts),
 // so a copy taken before signing out stops working. Entries go once the
 // cookie would have run out anyway.
@@ -290,10 +295,19 @@ func (a *Auth) revoke(value string) {
 	now := time.Now().Unix()
 	a.revokedMu.Lock()
 	defer a.revokedMu.Unlock()
-	for v, until := range a.revoked {
-		if until < now {
-			delete(a.revoked, v)
+	if now-a.swept > 60 || len(a.revoked) >= maxRevoked { // at most once a minute, unless full
+		a.swept = now
+		for v, until := range a.revoked {
+			if until < now {
+				delete(a.revoked, v)
+			}
 		}
+	}
+	for v := range a.revoked { // still full (a script signing in and out): forget any one
+		if len(a.revoked) < maxRevoked {
+			break
+		}
+		delete(a.revoked, v)
 	}
 	a.revoked[value] = exp
 }

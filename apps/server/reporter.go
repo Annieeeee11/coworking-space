@@ -193,8 +193,12 @@ func CheckJoinURL(office string) error {
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("bad --join URL %q", office)
 	}
-	if u.Scheme != "http" {
+	switch u.Scheme {
+	case "https", "wss":
 		return nil
+	case "http", "ws":
+	default:
+		return fmt.Errorf("bad --join URL %q: use https:// (or http:// on your own network)", office)
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".ts.net") || strings.HasSuffix(host, ".local") || !strings.Contains(host, ".") {

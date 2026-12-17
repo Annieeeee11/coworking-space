@@ -18,6 +18,11 @@ import (
 
 const kickFor = 10 * time.Minute
 
+// muteFor is how long a mute by address lasts. A mute by account lasts until
+// an admin lifts it; one by address is shorter, as it also catches anyone
+// else on that network (a café, an office) who comes in later.
+const muteFor = time.Hour
+
 // banKey is who a removal applies to: the account when signed in, else the
 // address the request came from.
 func banKey(acct Profile, r *http.Request) string {
@@ -27,12 +32,17 @@ func banKey(acct Profile, r *http.Request) string {
 	return "ip:" + clientIP(r).String()
 }
 
-// clientIP is the visitor's address. Behind a proxy on a private or loopback
-// address (Render, Fly…), it's the last X-Forwarded-For entry: the one that
-// proxy added, which the visitor can't forge.
+// trustProxy is set when a proxy on a private address passes visitors along
+// (a public office on Render, Fly…, or --trust-proxy). Otherwise anyone on
+// the same network could make up an X-Forwarded-For address.
+var trustProxy bool
+
+// clientIP is the visitor's address. Behind a proxy on this machine, or on a
+// private address when trustProxy is set, it's the last X-Forwarded-For
+// entry: the one that proxy added, which the visitor can't forge.
 func clientIP(r *http.Request) net.IP {
 	ip := peerIP(r)
-	if ip == nil || !(ip.IsLoopback() || ip.IsPrivate()) {
+	if ip == nil || !(ip.IsLoopback() || (trustProxy && ip.IsPrivate())) {
 		return ip
 	}
 	xff := r.Header.Values("X-Forwarded-For")
@@ -64,6 +74,17 @@ func (h *Hub) banned(key string) bool {
 	until, ok := h.bans[key]
 	if ok && time.Now().After(until) {
 		delete(h.bans, key)
+		return false
+	}
+	return ok
+}
+
+// mutedKey reports whether key is muted and the mute hasn't run out.
+// Runs with h.mu held.
+func (h *Hub) mutedKey(key string) bool {
+	until, ok := h.mutes[key]
+	if ok && time.Now().After(until) {
+		delete(h.mutes, key)
 		return false
 	}
 	return ok
@@ -107,10 +128,12 @@ func (h *Hub) moderate(c *client, m *wsMsg) {
 		case "mute", "unmute":
 			target.person.Muted = m.Action == "mute"
 			for _, k := range []string{target.banKey, target.ipKey} {
-				if target.person.Muted {
-					h.mutes[k] = true // kept for when they reload or come back
-				} else {
+				if !target.person.Muted {
 					delete(h.mutes, k)
+				} else if strings.HasPrefix(k, "ip:") {
+					h.mutes[k] = time.Now().Add(muteFor) // kept for when they reload or come back
+				} else {
+					h.mutes[k] = time.Now().Add(100 * 365 * 24 * time.Hour)
 				}
 			}
 			if target.person.Muted {

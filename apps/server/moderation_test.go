@@ -272,7 +272,9 @@ func TestMapEditor(t *testing.T) {
 
 func TestClientIP(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
-	r.RemoteAddr = "10.0.0.5:1234" // a proxy
+	r.RemoteAddr = "10.0.0.5:1234" // a proxy (a public office trusts one)
+	defer func(v bool) { trustProxy = v }(trustProxy)
+	trustProxy = true
 	r.Header.Add("X-Forwarded-For", "6.6.6.6, 203.0.113.9")
 	if ip := clientIP(r).String(); ip != "203.0.113.9" {
 		t.Fatalf("behind a proxy: %s", ip)

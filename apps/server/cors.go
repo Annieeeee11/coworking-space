@@ -2,8 +2,10 @@ package main
 
 import (
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -68,4 +70,98 @@ func writesFromOffice(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// ---- host names ----
+
+// knownHosts are extra host names (HOST_NAMES) a private office answers to.
+var knownHosts = map[string]bool{}
+
+// privateSuffixes are names nobody can register on the public internet, so a
+// web page can't re-point one of them at this office (DNS rebinding).
+var privateSuffixes = []string{".ts.net", ".local", ".lan", ".home", ".internal", ".home.arpa", ".test", ".localhost"}
+
+// addKnownHosts adds a comma-separated list, plus this machine's own name.
+func addKnownHosts(list string) {
+	if h, err := os.Hostname(); err == nil && h != "" {
+		knownHosts[strings.ToLower(h)] = true
+	}
+	for _, h := range strings.Split(list, ",") {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			knownHosts[h] = true
+		}
+	}
+}
+
+// privateHostName reports whether a Host header is one a private office can
+// trust: an address, localhost, a one-word (MagicDNS or LAN) name, a private
+// suffix like .ts.net, this machine's name, or one listed in HOST_NAMES.
+// Anything else is a public domain someone pointed at this office: a web
+// page using DNS rebinding to reach it from a teammate's browser.
+func privateHostName(hostport string) bool {
+	h := hostport
+	if host, _, err := net.SplitHostPort(hostport); err == nil {
+		h = host
+	}
+	h = strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), ".")
+	if h == "" || net.ParseIP(h) != nil || h == "localhost" || !strings.Contains(h, ".") || knownHosts[h] {
+		return true
+	}
+	for _, s := range privateSuffixes {
+		if strings.HasSuffix(h, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// withHostCheck refuses requests for host names a private office doesn't
+// answer to (see privateHostName). A public office has a real domain and
+// trusts no address, so it skips this.
+func withHostCheck(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" && !privateHostName(r.Host) {
+			http.Error(w, "this office doesn't answer to that host name: start it with HOST_NAMES="+hostOnly(r.Host)+" if it's yours", http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func hostOnly(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return h
+	}
+	return hostport
+}
+
+// withSecurityHeaders tells browsers what the page may do: load only its
+// own scripts, never be framed by another site, send no address of the page
+// (it can carry a personal link) to anyone else, and not guess file types.
+func withSecurityHeaders(next http.Handler, https bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", contentPolicy())
+		h.Set("Permissions-Policy", "camera=(self), microphone=(self), display-capture=(self), geolocation=()")
+		if https && secureRequest(r) {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// contentPolicy is the page's Content-Security-Policy. Next's static export
+// puts small inline scripts in each page, so scripts may be inline but only
+// ever from this office; nothing may be fetched from or framed by elsewhere.
+func contentPolicy() string {
+	connect := "'self' ws: wss:"
+	if devOrigin != "" {
+		connect += " " + devOrigin
+	}
+	return "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data: blob: https://avatars.githubusercontent.com; media-src 'self' blob: mediastream:; " +
+		"font-src 'self' data:; connect-src " + connect + "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self' https://github.com"
 }

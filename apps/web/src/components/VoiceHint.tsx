@@ -103,7 +103,7 @@ function TimerPill() {
   const timer = useOffice((s) => s.timer);
   const game = useOffice((s) => s.game);
   // only whoever started it (or an admin) can stop it early; the office says so too
-  const mayStop = useOffice((s) => !!s.timer && (s.admin || !s.timer.byId || s.timer.byId === s.me?.id));
+  const mayStop = useOffice((s) => !!s.timer && (s.admin || !s.timer.byId || s.timer.byId === s.me?.id || s.timer.by === s.me?.name));
   const [now, setNow] = useState(() => Date.now());
   const done = useRef<number | null>(null);
   useEffect(() => {

@@ -368,6 +368,10 @@ func (o *Office) ServeReporter(w http.ResponseWriter, r *http.Request) {
 			conn.WriteJSON(map[string]any{"type": "error", "error": "another teammate already uses that id; use a different --key-file"})
 			return
 		}
+	} else if len(o.keys) >= maxRememberedKeys {
+		o.mu.Unlock()
+		conn.WriteJSON(map[string]any{"type": "error", "error": "this office has seen too many reporters: ask the host to restart it"})
+		return
 	} else {
 		o.keys[id] = keyHash(hello.Key)
 	}
@@ -498,6 +502,10 @@ func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
 // maxReporters is how many teammates' reporters one office takes at once.
 const maxReporters = 50
+
+// maxRememberedKeys is how many teammates' key fingerprints the office keeps
+// (each id stays tied to the first key it saw, so nobody can take it over).
+const maxRememberedKeys = 2000
 
 // roles are the activity roles browsers know how to show.
 var roles = map[string]bool{"user": true, "assistant": true, "tool": true}

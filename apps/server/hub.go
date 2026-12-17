@@ -128,12 +128,13 @@ type Hub struct {
 	Admins        map[string]bool            // GitHub logins (lowercase) who are admins
 	HostID        string                     // the office host's owner id: an admin too
 	bans          map[string]time.Time       // removed by an admin until
-	mutes         map[string]bool            // muted by an admin, by ban key, until unmuted
+	mutes         map[string]time.Time       // muted by an admin: ban key or address -> until when
 	timers        map[string]RoomTimer       // room id -> its countdown
 	mapObjs       []MapObject                // things placed with the map editor
 	membersOnly   bool                       // see members.go
 	invite        string                     // the current invite code
 	members       map[string]bool            // GitHub logins (lowercase) who may come in
+	removed       map[string]bool            // logins an admin removed: the invite link can't add them back
 	passSigner    *Auth                      // signs passes when there's no Auth
 	Auth          *Auth                      // optional: sign in with GitHub
 }
@@ -169,8 +170,8 @@ func NewHub() *Hub {
 	return &Hub{clients: map[*client]bool{}, roster: func() []BotView { return nil }, Mode: "live", Policy: "owner",
 		owners: func() []Owner { return nil }, resolve: func(string, net.IP) (Owner, bool) { return Owner{}, false },
 		repo: func() map[string]any { return nil }, roomChat: map[string][]ChatMessage{}, deskOf: map[string]int{}, ICE: defaultICE, profiles: NewProfiles(), locks: map[string]map[string]bool{},
-		Admins: map[string]bool{}, bans: map[string]time.Time{}, mutes: map[string]bool{}, timers: map[string]RoomTimer{},
-		invite: newInvite(), members: map[string]bool{}, passSigner: &Auth{key: []byte(newInvite())}}
+		Admins: map[string]bool{}, bans: map[string]time.Time{}, mutes: map[string]time.Time{}, timers: map[string]RoomTimer{},
+		invite: newInvite(), members: map[string]bool{}, removed: map[string]bool{}, passSigner: &Auth{key: []byte(newInvite())}}
 }
 
 // addChat stores an office or room message and returns it.
@@ -675,7 +676,8 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			reserved := h.reservedNames(msg.Key, ip, admin)
 			h.mu.Lock()
 			name = h.freeName(c, name, reserved)
-			if !admin && h.banned(c.banKey) {
+			// by account and by address, so signing in or out doesn't undo it
+			if !admin && (h.banned(c.banKey) || h.banned(c.ipKey)) {
 				h.mu.Unlock()
 				h.sendTo(c, map[string]any{"type": "kicked", "minutes": int(kickFor.Minutes())})
 				time.AfterFunc(300*time.Millisecond, c.closeConn) // after the writer sends "kicked"
@@ -683,7 +685,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			}
 			c.admin, c.person.Admin = admin, admin
 			c.keyOK = c.keyOK || h.knownKey(msg.Key)
-			mutedNow := !admin && !c.person.Muted && h.mutes[c.banKey]
+			mutedNow := !admin && !c.person.Muted && (h.mutedKey(c.banKey) || h.mutedKey(c.ipKey))
 			if mutedNow { // muted before: a reload or a new tab doesn't undo it
 				c.person.Muted, c.person.Mic, c.person.Spot = true, false, false
 			}

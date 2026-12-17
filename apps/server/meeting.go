@@ -1,6 +1,9 @@
 package main
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Meeting extras: raised hands and a countdown per room.
 
@@ -9,6 +12,7 @@ type RoomTimer struct {
 	End  int64  `json:"end"`  // ms since epoch
 	By   string `json:"by"`   // who started it
 	ByID string `json:"byId"` // their person id: only they (or an admin) can stop it early
+	who  string // see timerOwner: lets them stop it after a reload
 }
 
 const timerMax = 2 * 60 * 60 // seconds
@@ -28,6 +32,16 @@ func (h *Hub) raiseHand(c *client, up bool) {
 	}
 }
 
+// timerOwner names whoever starts a timer across reloads: their account,
+// or for a guest their address and name (names are unique in the office, so
+// someone else on the same network doesn't count). Runs with h.mu held.
+func timerOwner(c *client) string {
+	if c.account.ID != "" {
+		return c.account.ID
+	}
+	return c.banKey + "|" + strings.ToLower(c.person.Name)
+}
+
 // setTimer starts or stops the countdown in the room c stands in. Only rooms
 // have one: the open office has no meeting to time.
 func (h *Hub) setTimer(c *client, seconds int) {
@@ -39,13 +53,13 @@ func (h *Hub) setTimer(c *client, seconds int) {
 	}
 	// a running countdown belongs to whoever started it (and admins); once
 	// it has run out, anyone in the room may clear it or start another
-	if cur, ok := h.timers[room]; ok && time.Now().UnixMilli() < cur.End && cur.ByID != c.person.ID && !c.admin {
+	if cur, ok := h.timers[room]; ok && time.Now().UnixMilli() < cur.End && cur.ByID != c.person.ID && cur.who != timerOwner(c) && !c.admin {
 		h.mu.Unlock()
 		return
 	}
 	var t *RoomTimer
 	if seconds > 0 {
-		v := RoomTimer{End: time.Now().Add(time.Duration(min(seconds, timerMax)) * time.Second).UnixMilli(), By: by, ByID: c.person.ID}
+		v := RoomTimer{End: time.Now().Add(time.Duration(min(seconds, timerMax)) * time.Second).UnixMilli(), By: by, ByID: c.person.ID, who: timerOwner(c)}
 		h.timers[room] = v
 		t = &v
 	} else {

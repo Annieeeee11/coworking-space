@@ -199,6 +199,22 @@ func TestMembersSignedIn(t *testing.T) {
 	if typ := firstMessage(t, srv.URL, cookieHeader(guest)); typ != "hello" {
 		t.Fatalf("a guest pass for the current invite got %q", typ)
 	}
+	// an admin removing her sticks: the invite her browser saved can't add
+	// her back, nor can a guest pass she got before; adding her back can
+	h.members["annie"] = true
+	h.setAccess(&client{admin: true, person: Person{Name: "boss"}}, &wsMsg{Action: "removeMember", Text: "annie"})
+	if res, _ := enter(t, srv.URL, map[string]any{"invite": h.invite}, session); res.StatusCode != http.StatusForbidden || h.members["annie"] {
+		t.Fatalf("a removed member re-entered with the invite: %d %v", res.StatusCode, h.members)
+	}
+	withPass := http.Header{"Cookie": {session.Get("Cookie") + "; " + guest.Name + "=" + guest.Value}}
+	if typ := firstMessage(t, srv.URL, withPass); typ != "gated" {
+		t.Fatalf("a removed member got in with an old guest pass: %q", typ)
+	}
+	h.setAccess(&client{admin: true, person: Person{Name: "boss"}}, &wsMsg{Action: "addMember", Text: "annie"})
+	if typ := firstMessage(t, srv.URL, session); typ != "hello" || h.removed["annie"] {
+		t.Fatalf("added back: %q removed=%v", typ, h.removed)
+	}
+	delete(h.members, "annie")
 	h.Admins["annie"] = true
 	if typ := firstMessage(t, srv.URL, session); typ != "hello" {
 		t.Fatalf("admin got %q", typ)
@@ -220,6 +236,8 @@ func TestMembersSaved(t *testing.T) {
 	h.setAccess(c, &wsMsg{Action: "membersOnly", On: true})
 	h.setAccess(c, &wsMsg{Action: "addMember", Text: "@Annie"})
 	h.setAccess(c, &wsMsg{Action: "addMember", Text: "not a login!"})
+	h.setAccess(c, &wsMsg{Action: "addMember", Text: "ben"})
+	h.setAccess(c, &wsMsg{Action: "removeMember", Text: "ben"})
 	st.Close()
 
 	st2, err := OpenChatStore("", path)
@@ -233,6 +251,9 @@ func TestMembersSaved(t *testing.T) {
 	}
 	if !h2.membersOnly || h2.invite != invite || !h2.members["annie"] || len(h2.members) != 1 {
 		t.Fatalf("after restart: only=%v invite same=%v members=%v", h2.membersOnly, h2.invite == invite, h2.members)
+	}
+	if !h2.removed["ben"] {
+		t.Fatalf("the removed list didn't survive a restart: %v", h2.removed)
 	}
 }
 

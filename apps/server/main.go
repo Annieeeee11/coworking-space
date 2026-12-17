@@ -67,6 +67,8 @@ func main() {
 	public := flag.Bool("public", os.Getenv("PUBLIC") == "1", "the office is reachable from the internet: trust only personal links, require a join token for reporters (env PUBLIC=1)")
 	joinToken := flag.String("join-token", os.Getenv("JOIN_TOKEN"), "shared secret reporters must present (env JOIN_TOKEN); required with --public")
 	noLocal := flag.Bool("no-local", os.Getenv("NO_LOCAL") == "1", "hub only: no AO on this machine, agents come from reporters (env NO_LOCAL=1)")
+	hostNames := flag.String("host-names", os.Getenv("HOST_NAMES"), "extra host names (comma-separated) a private office answers to, e.g. office.example.internal (env HOST_NAMES)")
+	trustProxyFlag := flag.Bool("trust-proxy", os.Getenv("TRUST_PROXY") == "1", "a proxy on a private address passes visitors along: take their address from X-Forwarded-For (on with --public; env TRUST_PROXY=1)")
 	devOrigin := flag.String("dev-origin", os.Getenv("DEV_ORIGIN"), "extra browser origin allowed to use the API and websocket, e.g. http://localhost:3000 for the Next dev server")
 	chatDB := flag.String("chat-db", "chat.db", "SQLite file that keeps chat history (\"\" to keep it in memory only); DATABASE_URL (Postgres, e.g. Supabase) wins if set")
 	flag.Parse()
@@ -224,7 +226,13 @@ func main() {
 	hub.Auth.Routes(mux)
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte("ok")) })
 
-	srv := &http.Server{Addr: *listen, Handler: withCORS(mux), ReadHeaderTimeout: 10 * time.Second}
+	trustProxy = *trustProxyFlag || *public
+	var handler http.Handler = withSecurityHeaders(withCORS(mux), *public)
+	if !*public {
+		addKnownHosts(*hostNames)
+		handler = withHostCheck(handler)
+	}
+	srv := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

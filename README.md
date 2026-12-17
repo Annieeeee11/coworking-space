@@ -358,6 +358,13 @@ curl -fLo coworking-space https://github.com/Annieeeee11/coworking-space/release
 chmod +x coworking-space
 ```
 
+To check the file was built by this repo's release workflow and not changed since (needs
+the [GitHub CLI](https://cli.github.com)):
+
+```bash
+gh attestation verify coworking-space -R Annieeeee11/coworking-space
+```
+
 Then join your office:
 
 ```bash
@@ -371,8 +378,9 @@ Then join your office:
   privately.
 - **In the office,** the welcome screen and the Agents pane (`G`) show these steps with
   your office's address filled in.
-- **A binary saved from a browser** is unsigned, so macOS blocks it until you run
-  `xattr -d com.apple.quarantine coworking-space`. Downloading with `curl` avoids this.
+- **A binary saved from a browser** isn't signed by Apple, so macOS blocks it. Verify it
+  as above, then run `xattr -d com.apple.quarantine coworking-space`. Downloading with
+  `curl` avoids this.
 
 #### 4. Sign in with GitHub (optional)
 
@@ -472,6 +480,22 @@ and states. The hub only reaches your agents through your own owner key.
   with a warning). Signing out turns that session off on the server, so a copied cookie
   stops working.
 - **Room timers.** Only whoever started a running timer, or an admin, can stop it early.
+- **Removing a member sticks.** The invite link can't add them back, and neither can a
+  guest pass from before; an admin adding them back undoes it.
+- **Kicks and mutes** apply by account and by address, so signing in or out doesn't undo
+  them. A mute by address runs out after an hour; a muted person is silent in calls.
+- **Host names.** A private office (no `--public`) only answers to addresses, `localhost`,
+  one-word names, `.ts.net`/`.local`/`.lan`/`.internal` names and this machine's name, so a
+  web page can't re-point its own domain at your office (DNS rebinding). Add other names
+  with `HOST_NAMES=office.example.com`.
+- **Forwarded addresses** (`X-Forwarded-For`) count only with `--public` or
+  `--trust-proxy`.
+- **Browser headers.** Every page has a Content-Security-Policy, can't be framed by other
+  sites, and sends no referrer.
+- **Personal links** ask before replacing a key the browser already has.
+- **Database.** A Postgres URL with no `sslmode` is made to require TLS.
+- **Releases** are built with pinned actions, published files are never replaced, and each
+  binary has a signed build attestation (`gh attestation verify`).
 
 ---
 

@@ -153,3 +153,163 @@ func TestWakeLogKeepsTeammatesTextOff(t *testing.T) {
 		t.Errorf("log = %s", s)
 	}
 }
+
+// A kick or mute by address still holds when the person comes back signed
+// in; a mute by address runs out.
+func TestModerationSurvivesSigningIn(t *testing.T) {
+	h, srv := newAuthOffice(t)
+	session := cookieHeader(signIn(t, srv))
+	joinWith := func(want string) map[string]any {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws", session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.WriteJSON(map[string]any{"type": "join", "name": "ana", "x": 300, "y": 300})
+		for {
+			var m map[string]any
+			conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if err := conn.ReadJSON(&m); err != nil {
+				return nil
+			}
+			if m["type"] == want {
+				return m
+			}
+		}
+	}
+	h.mu.Lock()
+	h.bans["ip:127.0.0.1"] = time.Now().Add(time.Minute) // kicked while signed out
+	h.mu.Unlock()
+	if joinWith("kicked") == nil {
+		t.Fatal("signing in got a kicked guest back in")
+	}
+	h.mu.Lock()
+	delete(h.bans, "ip:127.0.0.1")
+	h.mutes["ip:127.0.0.1"] = time.Now().Add(time.Minute) // muted while signed out
+	h.mu.Unlock()
+	if m := joinWith("muted"); m == nil || m["on"] != true {
+		t.Fatal("signing in undid a mute")
+	}
+	h.mu.Lock()
+	h.mutes["ip:127.0.0.1"] = time.Now().Add(-time.Second) // run out
+	for k := range h.mutes {
+		if k != "ip:127.0.0.1" {
+			delete(h.mutes, k)
+		}
+	}
+	h.mu.Unlock()
+	if joinWith("muted") != nil {
+		t.Fatal("a mute by address should run out")
+	}
+}
+
+// A private office answers only to names a web page can't re-point at it.
+func TestPrivateHostNames(t *testing.T) {
+	addKnownHosts("office.example.com")
+	for h, want := range map[string]bool{
+		"localhost:8040": true, "127.0.0.1:8040": true, "[::1]:8040": true, "100.101.102.103:8040": true,
+		"mybox:8040": true, "mybox.tail1234.ts.net": true, "mybox.local:8040": true, "office.example.com:8040": true,
+		"evil.example:8040": false, "100.101.102.103.nip.io": false, "attacker.com": false,
+	} {
+		if got := privateHostName(h); got != want {
+			t.Errorf("privateHostName(%q) = %v, want %v", h, got, want)
+		}
+	}
+	ok := withHostCheck(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	req := httptest.NewRequest("POST", "/api/prompt", nil)
+	req.Host = "evil.example:8040"
+	rec := httptest.NewRecorder()
+	ok.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMisdirectedRequest {
+		t.Errorf("a rebound host name got %d", rec.Code)
+	}
+}
+
+// X-Forwarded-For counts only from a proxy the office trusts.
+func TestForwardedAddress(t *testing.T) {
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "192.168.1.20:5000"
+	req.Header.Set("X-Forwarded-For", "9.9.9.9")
+	defer func(v bool) { trustProxy = v }(trustProxy)
+	trustProxy = false
+	if ip := clientIP(req).String(); ip != "192.168.1.20" {
+		t.Errorf("a LAN peer made up its address: %s", ip)
+	}
+	trustProxy = true
+	if ip := clientIP(req).String(); ip != "9.9.9.9" {
+		t.Errorf("behind a trusted proxy: %s", ip)
+	}
+}
+
+// Every response carries the browser security headers.
+func TestSecurityHeaders(t *testing.T) {
+	h := withSecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), true)
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	for _, k := range []string{"Content-Security-Policy", "X-Frame-Options", "Referrer-Policy", "X-Content-Type-Options", "Strict-Transport-Security"} {
+		if rec.Header().Get(k) == "" {
+			t.Errorf("missing %s", k)
+		}
+	}
+	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Error("the page can be framed")
+	}
+}
+
+// Keys go only over https to the internet, whatever the URL's scheme.
+func TestJoinURLSchemes(t *testing.T) {
+	for u, ok := range map[string]bool{
+		"ws://office.example.com": false, "wss://office.example.com": true, "ws://localhost:8040": true,
+		"ftp://office.example.com": false, "https://office.example.com": true,
+	} {
+		if err := CheckJoinURL(u); (err == nil) != ok {
+			t.Errorf("CheckJoinURL(%q) = %v", u, err)
+		}
+	}
+}
+
+// A database URL that names no sslmode is made to require encryption.
+func TestDatabaseTLS(t *testing.T) {
+	for in, want := range map[string]string{
+		"postgresql://u:p@db.example.com:6543/postgres":                 "postgresql://u:p@db.example.com:6543/postgres?sslmode=require",
+		"postgresql://u:p@db.example.com:6543/postgres?sslmode=disable": "postgresql://u:p@db.example.com:6543/postgres?sslmode=disable",
+		"postgres://u:p@localhost/x":                                    "postgres://u:p@localhost/x",
+		"host=db user=u":                                                "host=db user=u",
+	} {
+		if got := withTLS(in); got != want {
+			t.Errorf("withTLS(%q) = %q", in, got)
+		}
+	}
+}
+
+// Whoever started a timer can stop it after reloading; someone else on the
+// same network can't.
+func TestTimerAfterReload(t *testing.T) {
+	h := NewHub()
+	ana := &client{banKey: "ip:1.2.3.4", person: Person{ID: "p1", Name: "ana", Room: "huddle-a"}}
+	h.setTimer(ana, 300)
+	ben := &client{banKey: "ip:1.2.3.4", person: Person{ID: "p2", Name: "ben", Room: "huddle-a"}}
+	h.setTimer(ben, 0)
+	if h.timerFor("huddle-a") == nil {
+		t.Fatal("someone else on the same network stopped ana's timer")
+	}
+	reloaded := &client{banKey: "ip:1.2.3.4", person: Person{ID: "p3", Name: "ana", Room: "huddle-a"}}
+	h.setTimer(reloaded, 0)
+	if h.timerFor("huddle-a") != nil {
+		t.Fatal("ana couldn't stop her own timer after reloading")
+	}
+}
+
+// The signed-out list can't grow past its cap.
+func TestRevokedIsCapped(t *testing.T) {
+	a := NewAuth("cid", "sec", strings.Repeat("k", minSecret), NewProfiles())
+	for i := 0; i < maxRevoked+50; i++ {
+		a.revoke(a.sessionValue("gh:1", time.Now().Add(time.Hour)))
+	}
+	if n := len(a.revoked); n > maxRevoked {
+		t.Fatalf("revoked = %d", n)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -51,7 +52,7 @@ func OpenChatStore(databaseURL, path string) (*ChatStore, error) {
 	var err error
 	if databaseURL != "" {
 		s.pg, s.Driver = true, "postgres"
-		s.db, err = sql.Open("pgx", databaseURL)
+		s.db, err = sql.Open("pgx", withTLS(databaseURL))
 	} else {
 		s.Driver = "sqlite"
 		s.db, err = sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(3000)&_pragma=journal_mode(WAL)")
@@ -268,4 +269,24 @@ func (h *Hub) UseStore(s *ChatStore) error {
 	}
 	log.Printf("chat history: %d messages loaded from %s", n, s.Driver)
 	return nil
+}
+
+// withTLS makes a Postgres URL that names no sslmode require encryption.
+// Left alone, the driver would quietly fall back to an unencrypted
+// connection if TLS failed, sending chat and the password in the clear.
+func withTLS(databaseURL string) string {
+	u, err := url.Parse(databaseURL)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return databaseURL // a key=value string: the person chose its settings
+	}
+	q := u.Query()
+	if q.Get("sslmode") != "" {
+		return databaseURL
+	}
+	if h := u.Hostname(); h == "localhost" || h == "127.0.0.1" || h == "::1" {
+		return databaseURL // a database on this machine: nothing to protect on the wire
+	}
+	q.Set("sslmode", "require")
+	u.RawQuery = q.Encode()
+	return u.String()
 }
