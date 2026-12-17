@@ -84,6 +84,9 @@ func main() {
 	if *prompts != "owner" && *prompts != "anyone" {
 		log.Fatalf("--prompts must be owner or anyone")
 	}
+	if *public && *prompts == "anyone" {
+		log.Fatalf("--prompts anyone can't be used with --public: anyone on the internet could run prompts on every agent")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -128,7 +131,11 @@ func main() {
 	}
 
 	if *join != "" {
-		rep := &Reporter{HubURL: *join, Name: *name, Key: key, Token: *joinToken, Sender: sender}
+		if err := CheckJoinURL(*join); err != nil {
+			log.Fatal(err)
+		}
+		// each office gets its own key, so no office can reuse it elsewhere
+		rep := &Reporter{HubURL: *join, Name: *name, Key: OfficeKey(key, *join), Token: *joinToken, Sender: sender}
 		w := NewWatcher(store, rep.Emit, 250*time.Millisecond)
 		rep.views = w.Views
 		go w.Run(ctx, dbPath)

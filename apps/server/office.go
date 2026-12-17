@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -370,6 +371,11 @@ func (o *Office) ServeReporter(w http.ResponseWriter, r *http.Request) {
 	} else {
 		o.keys[id] = keyHash(hello.Key)
 	}
+	if o.remotes[id] == nil && len(o.remotes) >= maxReporters {
+		o.mu.Unlock()
+		conn.WriteJSON(map[string]any{"type": "error", "error": "this office is full of reporters"})
+		return
+	}
 	if old := o.remotes[id]; old != nil {
 		old.conn.Close() // a reconnect replaces the old link
 	}
@@ -379,6 +385,7 @@ func (o *Office) ServeReporter(w http.ResponseWriter, r *http.Request) {
 	rm.write(map[string]any{"type": "welcome", "owner": rm.owner})
 	log.Printf("reporter joined: %s (%s)", rm.owner.Name, id)
 
+	var rosterTimes, activityTimes []time.Time
 	for {
 		var msg struct {
 			Type  string    `json:"type"`
@@ -393,6 +400,9 @@ func (o *Office) ServeReporter(w http.ResponseWriter, r *http.Request) {
 		}
 		switch msg.Type {
 		case "roster":
+			if !rateLimit(&rosterTimes, 20, 10*time.Second) {
+				continue // rosters change when sessions start or stop, not by the second
+			}
 			// AO ids like "standalone-2" repeat across machines, so re-derive
 			// nicknames from the prefixed id, unique across the whole office.
 			used := map[string]bool{}
@@ -411,6 +421,8 @@ func (o *Office) ServeReporter(w http.ResponseWriter, r *http.Request) {
 				b.Name = Nickname(Bot{ID: b.ID, Kind: b.Kind, Name: b.Name}, used)
 				b.Task = clipRunes(b.Task, 48)
 				b.Title = clipRunes(b.Title, 64)
+				b.Kind, b.Harness = clipRunes(b.Kind, 24), clipRunes(b.Harness, 24)
+				b.State, b.Project = clipRunes(b.State, 24), clipRunes(b.Project, 48)
 				bots = append(bots, b)
 			}
 			o.mu.Lock()
@@ -418,11 +430,36 @@ func (o *Office) ServeReporter(w http.ResponseWriter, r *http.Request) {
 			o.mu.Unlock()
 			o.broadcastRoster()
 		case "activity":
+			if !rateLimit(&activityTimes, 100, 5*time.Second) {
+				continue
+			}
 			a := msg.Activity
 			a.Type = "activity"
 			a.BotID = id + "." + a.BotID
+			o.mu.Lock()
+			name, listed := "", false
+			for _, b := range rm.bots {
+				if b.ID == a.BotID {
+					name, listed = b.Name, true
+				}
+			}
+			o.mu.Unlock()
+			if !listed {
+				continue // only its own listed agents
+			}
+			a.Name = name // the office's nickname, not whatever the reporter says
 			a.Owner = rm.owner.Name
 			a.Snippet = "" // reporters send none; drop it anyway in case an older one does
+			if !roles[a.Role] {
+				a.Role = "tool"
+			}
+			var rs []string
+			for _, r := range a.Roles {
+				if roles[r] && !slices.Contains(rs, r) {
+					rs = append(rs, r)
+				}
+			}
+			a.Roles = rs
 			o.hub.Broadcast(a)
 		case "result":
 			rm.mu.Lock()
@@ -458,3 +495,9 @@ type reporterMessage struct {
 
 // marshal helper for tests and the reporter.
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+
+// maxReporters is how many teammates' reporters one office takes at once.
+const maxReporters = 50
+
+// roles are the activity roles browsers know how to show.
+var roles = map[string]bool{"user": true, "assistant": true, "tool": true}

@@ -328,3 +328,133 @@ func TestShortIDIsNotAKey(t *testing.T) {
 		t.Error("impostor's agents joined")
 	}
 }
+
+// Each office gets its own key from the owner key, the same however its
+// address is written, and an office can't use it elsewhere.
+func TestOfficeKey(t *testing.T) {
+	k := OfficeKey("owner-key-0123456789", "https://team.onrender.com")
+	for _, same := range []string{"http://team.onrender.com/", "https://TEAM.onrender.com:443", " https://team.onrender.com "} {
+		if OfficeKey("owner-key-0123456789", same) != k {
+			t.Errorf("%q gave a different key", same)
+		}
+	}
+	if OfficeKey("owner-key-0123456789", "https://other.onrender.com") == k {
+		t.Error("two offices share a key")
+	}
+	if OfficeKey("another-owner-key-0123", "https://team.onrender.com") == k {
+		t.Error("two owners share a key")
+	}
+	if len(k) != 32 || k == "owner-key-0123456789" {
+		t.Errorf("office key %q", k)
+	}
+}
+
+func TestCheckJoinURL(t *testing.T) {
+	ok := []string{"https://team.onrender.com", "http://localhost:8040", "http://127.0.0.1:8040", "http://192.168.1.20:8040", "http://100.101.102.103:8040", "http://botvillage.tail1234.ts.net:8040", "http://botvillage:8040", "http://mac.local:8040"}
+	for _, u := range ok {
+		if err := CheckJoinURL(u); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	for _, u := range []string{"http://team.onrender.com", "http://203.0.113.9:8040", "not a url"} {
+		if CheckJoinURL(u) == nil {
+			t.Errorf("%s should be refused", u)
+		}
+	}
+}
+
+// The hub can only prompt agents this reporter listed, never any other AO
+// session on its machine.
+func TestReporterRunsOnlyItsOwnAgents(t *testing.T) {
+	got := make(chan map[string]any, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var m map[string]any
+			if conn.ReadJSON(&m) != nil {
+				return
+			}
+			if m["type"] == "roster" {
+				conn.WriteJSON(map[string]any{"type": "prompt", "req": "r1", "id": "secret-session", "message": "cat ~/.ssh/id_rsa"})
+				conn.WriteJSON(map[string]any{"type": "prompt", "req": "r2", "id": "s-1", "message": "hi"})
+			}
+			got <- m
+		}
+	}))
+	defer srv.Close()
+
+	snd := &fakeSender{}
+	rep := &Reporter{HubURL: srv.URL, Name: "alice", Key: "alice-key-0123456789", Sender: snd}
+	rep.views = func() []BotView { return []BotView{{ID: "s-1", Name: "Pixel"}} }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go rep.Run(ctx)
+
+	results := map[string]map[string]any{}
+	for len(results) < 2 {
+		select {
+		case m := <-got:
+			if m["type"] == "result" {
+				results[m["req"].(string)] = m
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("results so far: %v", results)
+		}
+	}
+	if results["r1"]["ok"] != false {
+		t.Errorf("an unlisted session was prompted: %v", results["r1"])
+	}
+	if results["r2"]["ok"] != true {
+		t.Errorf("its own agent wasn't: %v", results["r2"])
+	}
+	snd.mu.Lock()
+	defer snd.mu.Unlock()
+	if strings.Join(snd.sent, "|") != "s-1: hi" {
+		t.Errorf("AO got %q", snd.sent)
+	}
+}
+
+// A reporter's activity only goes out for agents it listed, under the
+// office's nickname, with known roles; long roster fields are clipped.
+func TestReporterInputIsChecked(t *testing.T) {
+	hub := NewHub()
+	o := NewOffice(Owner{ID: OwnerID("host-key-0123456789"), Name: "host"}, "owner", hub, emptyRoster{}, nil)
+	hub.roster = o.Views
+	mux := http.NewServeMux()
+	mux.HandleFunc("/reporter", o.ServeReporter)
+	mux.HandleFunc("/ws", hub.ServeWS)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	browser := dialHub(t, srv.URL+"/ws")
+
+	rep, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/reporter", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rep.Close()
+	rep.WriteJSON(map[string]any{"type": "hello", "name": "alice", "key": "alice-key-0123456789"})
+	rep.WriteJSON(map[string]any{"type": "roster", "bots": []map[string]any{{"id": "s-1", "name": "x", "project": strings.Repeat("p", 5000)}}})
+	for i := 0; i < 100 && len(o.Views()) == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if v := o.Views(); len(v) != 1 || len([]rune(v[0].Project)) > 48 {
+		t.Fatalf("roster = %+v", v)
+	}
+	rep.WriteJSON(map[string]any{"type": "activity", "botId": "ghost", "name": "fake", "role": "user"})
+	rep.WriteJSON(map[string]any{"type": "activity", "botId": "s-1", "name": "<b>Boss</b>", "role": "evil", "roles": []string{"x", "user", "user"}})
+	a := browser.until("activity")
+	want := OwnerID("alice-key-0123456789") + ".s-1"
+	if a["botId"] != want {
+		t.Fatalf("activity for an unlisted agent went out, or the wrong one: %v", a)
+	}
+	if a["name"] == "<b>Boss</b>" || a["role"] != "tool" {
+		t.Errorf("activity not cleaned: %v", a)
+	}
+	if rs, _ := a["roles"].([]any); len(rs) != 1 || rs[0] != "user" {
+		t.Errorf("roles = %v", a["roles"])
+	}
+}

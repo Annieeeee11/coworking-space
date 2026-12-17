@@ -365,7 +365,8 @@ Then join your office:
 ```
 
 - **Your personal link.** It prints a personal link (`…/?key=…`). Open it once in your
-  browser: that is what lets you message your own agents. Treat it like a password.
+  browser: that is what lets you message your own agents. Treat it like a password. The
+  key in it is made for that one office, so each office you join gets its own link.
 - **Teammates** run the same command with their own `--name`. Give them the join token
   privately.
 - **In the office,** the welcome screen and the Agents pane (`G`) show these steps with
@@ -445,6 +446,23 @@ and states. The hub only reaches your agents through your own owner key.
 - **Untrusted text.** Messages from other machines reach the agent prefixed
   `[<name> via Coworking space]`, so the agent knows who is talking.
 - **Reporters never send message text,** only the roster and activity roles.
+- **Keys are checked in full.** Each owner key's full fingerprint stays on the office
+  server, so the short owner id browsers see proves nothing.
+- **One key per office.** A reporter derives a separate key for each office it joins, so
+  no office can use it anywhere else, and it only runs prompts for agents it listed. It
+  refuses to send its key over plain `http://` to an internet address.
+- **Calls need closeness.** Browsers answer a call only from someone near them, in their
+  room or spotlit, and the office relays call setup only between such people.
+- **Writes come from the office's page.** Sending a prompt, posting chat and entering
+  with an invite must come from the office's own page (or a tool like the MCP server), as
+  JSON. A request from this machine counts as the host only when it's addressed to
+  `localhost`.
+- **Limits.** Status, mic, hand and room changes are batched; joins, locks, reporter
+  rosters and activity are rate-limited; and one address can hold at most 40 connections.
+- **Moderation sticks.** A mute survives a reload. A kick applies to the account and the
+  address, so signing out doesn't get around it. Removed members carry no invite pass.
+  Mutes and kicks live in memory, so a restart clears them.
+- `--prompts anyone` can't be combined with `--public`.
 
 ---
 

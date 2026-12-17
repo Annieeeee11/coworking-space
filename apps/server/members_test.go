@@ -172,8 +172,12 @@ func TestMembersSignedIn(t *testing.T) {
 		t.Fatalf("signed in but not a member got %q", typ)
 	}
 	// coming in with the invite while signed in makes annie a member for good
-	if res, _ := enter(t, srv.URL, map[string]any{"invite": h.invite}, session); res.StatusCode != 200 {
+	res, pass := enter(t, srv.URL, map[string]any{"invite": h.invite}, session)
+	if res.StatusCode != 200 {
 		t.Fatalf("enter = %d", res.StatusCode)
+	}
+	if pass != nil {
+		t.Fatal("a member got an invite pass: it would outlive their membership")
 	}
 	if !h.members["annie"] {
 		t.Fatalf("members = %v", h.members)
@@ -184,10 +188,16 @@ func TestMembersSignedIn(t *testing.T) {
 	if typ := firstMessage(t, srv.URL, session); typ != "hello" {
 		t.Fatalf("a member got %q after a new invite", typ)
 	}
-	// removing her shuts the door again; admins by login always get in
+	// removing her shuts the door again, whatever her browser kept (a
+	// guest's pass from the current invite is still honoured on its own);
+	// admins by login always get in
 	delete(h.members, "annie")
 	if typ := firstMessage(t, srv.URL, session); typ != "gated" {
 		t.Fatalf("removed member got %q", typ)
+	}
+	guest := &http.Cookie{Name: passCookie, Value: h.passFor(h.invite)}
+	if typ := firstMessage(t, srv.URL, cookieHeader(guest)); typ != "hello" {
+		t.Fatalf("a guest pass for the current invite got %q", typ)
 	}
 	h.Admins["annie"] = true
 	if typ := firstMessage(t, srv.URL, session); typ != "hello" {

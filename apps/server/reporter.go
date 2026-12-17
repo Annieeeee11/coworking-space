@@ -2,7 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"strings"
 	"sync"
@@ -125,6 +130,12 @@ func (r *Reporter) readLoop(ctx context.Context, conn *websocket.Conn) {
 		case "error":
 			log.Printf("hub refused: %s", m.Error)
 		case "prompt":
+			if !r.isMine(m.ID) {
+				// only agents this machine listed: the hub can't reach any
+				// other AO session on this machine
+				r.send(map[string]any{"type": "result", "req": m.Req, "ok": false, "error": "not one of this machine's agents"})
+				continue
+			}
 			go func(m reporterMessage) {
 				pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 				defer cancel()
@@ -137,4 +148,60 @@ func (r *Reporter) readLoop(ctx context.Context, conn *websocket.Conn) {
 			}(m)
 		}
 	}
+}
+
+// isMine reports whether id is one of the agents this reporter listed.
+func (r *Reporter) isMine(id string) bool {
+	if r.views == nil || id == "" {
+		return false
+	}
+	for _, v := range r.views() {
+		if v.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// OfficeKey is the key this machine uses with one office: derived from the
+// owner key and the office's address, so each office sees a different key
+// and none of them can use it anywhere else. http and https, a trailing
+// slash and the default port all give the same key.
+func OfficeKey(ownerKey, office string) string {
+	mac := hmac.New(sha256.New, []byte(ownerKey))
+	mac.Write([]byte("coworking-space office:" + officeHost(office)))
+	return hex.EncodeToString(mac.Sum(nil))[:32]
+}
+
+func officeHost(office string) string {
+	u, err := url.Parse(strings.TrimSpace(office))
+	if err != nil || u.Host == "" {
+		return strings.ToLower(strings.TrimRight(strings.TrimSpace(office), "/"))
+	}
+	host := strings.ToLower(u.Host)
+	if h, port, err := net.SplitHostPort(host); err == nil && (port == "80" || port == "443") {
+		host = h
+	}
+	return host
+}
+
+// CheckJoinURL refuses to send an owner key in the clear over the internet:
+// plain http is fine to this machine, a private network or the tailnet,
+// anything else needs https.
+func CheckJoinURL(office string) error {
+	u, err := url.Parse(strings.TrimSpace(office))
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("bad --join URL %q", office)
+	}
+	if u.Scheme != "http" {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".ts.net") || strings.HasSuffix(host, ".local") || !strings.Contains(host, ".") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsPrivate() || Allowed(ip)) {
+		return nil
+	}
+	return fmt.Errorf("%s is on the internet: use https:// so your key isn't sent in the clear", office)
 }

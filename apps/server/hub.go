@@ -89,6 +89,7 @@ type client struct {
 	account   Profile       // set when the browser is signed in
 	admin     bool          // decided at join, see isAdmin
 	banKey    string        // what a removal applies to, see banKey
+	ipKey     string        // their address as a ban key, to catch them signed out
 	keyOK     bool          // joined with the host's or a connected teammate's key
 	req       *http.Request // the websocket request, to re-check members-only
 	closeConn func()
@@ -105,31 +106,35 @@ func (c *client) deskKey(name string) string {
 
 // Hub fans events out to every open browser and tracks who is present.
 type Hub struct {
-	mu          sync.Mutex
-	clients     map[*client]bool
-	roster      func() []BotView
-	Mode        string // "live" or "demo", shown in the HUD
-	Policy      string
-	owners      func() []Owner
-	resolve     func(key string, ip net.IP) (Owner, bool)
-	repo        func() map[string]any
-	chat        []ChatMessage
-	roomChat    map[string][]ChatMessage
-	store       *ChatStore                 // optional: saves chat across restarts
-	deskOf      map[string]int             // name -> desk, so people keep their desk across visits
-	ICE         []any                      // WebRTC ICE servers handed to browsers
-	profiles    *Profiles                  // signed-in people's saved name and look
-	locks       map[string]map[string]bool // locked room -> person ids allowed in
-	Admins      map[string]bool            // GitHub logins (lowercase) who are admins
-	HostID      string                     // the office host's owner id: an admin too
-	bans        map[string]time.Time       // removed by an admin until
-	timers      map[string]RoomTimer       // room id -> its countdown
-	mapObjs     []MapObject                // things placed with the map editor
-	membersOnly bool                       // see members.go
-	invite      string                     // the current invite code
-	members     map[string]bool            // GitHub logins (lowercase) who may come in
-	passSigner  *Auth                      // signs passes when there's no Auth
-	Auth        *Auth                      // optional: sign in with GitHub
+	mu       sync.Mutex
+	clients  map[*client]bool
+	roster   func() []BotView
+	Mode     string // "live" or "demo", shown in the HUD
+	Policy   string
+	owners   func() []Owner
+	resolve  func(key string, ip net.IP) (Owner, bool)
+	repo     func() map[string]any
+	chat     []ChatMessage
+	roomChat map[string][]ChatMessage
+	store    *ChatStore     // optional: saves chat across restarts
+	deskOf   map[string]int // name -> desk, so people keep their desk across visits
+
+	peopleMu      sync.Mutex
+	peoplePending bool                       // a coalesced people broadcast is on its way
+	ICE           []any                      // WebRTC ICE servers handed to browsers
+	profiles      *Profiles                  // signed-in people's saved name and look
+	locks         map[string]map[string]bool // locked room -> person ids allowed in
+	Admins        map[string]bool            // GitHub logins (lowercase) who are admins
+	HostID        string                     // the office host's owner id: an admin too
+	bans          map[string]time.Time       // removed by an admin until
+	mutes         map[string]bool            // muted by an admin, by ban key, until unmuted
+	timers        map[string]RoomTimer       // room id -> its countdown
+	mapObjs       []MapObject                // things placed with the map editor
+	membersOnly   bool                       // see members.go
+	invite        string                     // the current invite code
+	members       map[string]bool            // GitHub logins (lowercase) who may come in
+	passSigner    *Auth                      // signs passes when there's no Auth
+	Auth          *Auth                      // optional: sign in with GitHub
 }
 
 // defaultICE is a public STUN server: enough for most home and office
@@ -150,7 +155,7 @@ func (h *Hub) assignDesk(c *client, name string) int {
 	}
 	for i := range Desks {
 		if !taken[i] {
-			if _, mine := h.deskOf[name]; !mine {
+			if _, mine := h.deskOf[name]; !mine && len(h.deskOf) < maxRememberedDesks {
 				h.deskOf[name] = i
 			}
 			return i
@@ -163,7 +168,7 @@ func NewHub() *Hub {
 	return &Hub{clients: map[*client]bool{}, roster: func() []BotView { return nil }, Mode: "live", Policy: "owner",
 		owners: func() []Owner { return nil }, resolve: func(string, net.IP) (Owner, bool) { return Owner{}, false },
 		repo: func() map[string]any { return nil }, roomChat: map[string][]ChatMessage{}, deskOf: map[string]int{}, ICE: defaultICE, profiles: NewProfiles(), locks: map[string]map[string]bool{},
-		Admins: map[string]bool{}, bans: map[string]time.Time{}, timers: map[string]RoomTimer{},
+		Admins: map[string]bool{}, bans: map[string]time.Time{}, mutes: map[string]bool{}, timers: map[string]RoomTimer{},
 		invite: newInvite(), members: map[string]bool{}, passSigner: &Auth{key: []byte(newInvite())}}
 }
 
@@ -327,9 +332,23 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.banKey = banKey(c.account, r)
+	c.ipKey = banKey(Profile{}, r)
 	var once sync.Once
 	c.closeConn = func() { once.Do(func() { conn.Close() }) }
 	h.mu.Lock()
+	same := 0
+	for x := range h.clients {
+		if x.ipKey == c.ipKey {
+			same++
+		}
+	}
+	if same >= maxConnsPerAddress { // one address opening sockets by the thousand
+		h.mu.Unlock()
+		conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		conn.WriteJSON(map[string]any{"type": "error", "error": "too many connections from your network"})
+		conn.Close()
+		return
+	}
 	h.clients[c] = true
 	h.mu.Unlock()
 
@@ -387,15 +406,22 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.sendTo(c, map[string]any{"type": "room", "room": room, "chat": h.RoomHistory(room), "timer": h.timerFor(room)})
-		h.Broadcast(map[string]any{"type": "people", "people": h.People()})
+		h.peopleChanged()
 	}
 
 	conn.SetReadLimit(32 << 10) // WebRTC offers are a few KB
+	// The writer pings every 25 s and browsers answer on their own; a socket
+	// that goes quiet for longer than that (a dead peer, an idle script) is
+	// closed instead of holding a slot.
+	conn.SetReadDeadline(time.Now().Add(idleFor))
+	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(idleFor)) })
 	var lastMove, lastEmote time.Time
-	var chatTimes, waveTimes, rtcTimes, reactTimes, knockTimes, summonTimes, timerTimes []time.Time
+	var chatTimes, waveTimes, rtcTimes, reactTimes, knockTimes, summonTimes, timerTimes, joinTimes, lockTimes []time.Time
 	for {
 		var msg wsMsg
-		if err := conn.ReadJSON(&msg); err != nil {
+		err := conn.ReadJSON(&msg)
+		conn.SetReadDeadline(time.Now().Add(idleFor))
+		if err != nil {
 			break
 		}
 		if msg.Type != "join" && !c.joined {
@@ -489,6 +515,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			}
 
 		case "lock": // lock or unlock the room you're in
+			if !rateLimit(&lockTimes, 4, 10*time.Second) {
+				continue
+			}
 			h.mu.Lock()
 			changed := h.lockRoom(c, msg.On)
 			room, by := c.person.Room, c.person.Name
@@ -539,7 +568,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			h.mu.Lock()
 			c.person.Status = msg.Status
 			h.mu.Unlock()
-			h.Broadcast(map[string]any{"type": "people", "people": h.People()})
+			h.peopleChanged()
 
 		case "wave":
 			target, to, ok := h.findPerson(msg.To)
@@ -569,7 +598,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			c.person.Mic, c.person.Cam, c.person.Screen = mic, msg.Cam, msg.Screen
 			h.mu.Unlock()
 			if changed {
-				h.Broadcast(map[string]any{"type": "people", "people": h.People()})
+				h.peopleChanged()
 			}
 
 		case "rtc": // WebRTC signaling: relayed to one person, never stored
@@ -624,6 +653,11 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			h.Broadcast(map[string]any{"type": "emote", "id": c.person.ID, "emote": msg.Emote})
 
 		case "join":
+			// the first join, then a rename now and then (each one may save a
+			// profile and hand out a desk)
+			if !rateLimit(&joinTimes, 4, 10*time.Second) {
+				continue
+			}
 			name := clipRunes(strings.Join(strings.Fields(msg.Name), " "), 20)
 			if name == "" {
 				name = "guest"
@@ -646,6 +680,10 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			}
 			c.admin, c.person.Admin = admin, admin
 			c.keyOK = c.keyOK || h.knownKey(msg.Key)
+			mutedNow := !admin && !c.person.Muted && h.mutes[c.banKey]
+			if mutedNow { // muted before: a reload or a new tab doesn't undo it
+				c.person.Muted, c.person.Mic, c.person.Spot = true, false, false
+			}
 			if !c.joined || c.person.Name != name {
 				c.person.Desk = h.assignDesk(c, c.deskKey(name))
 			}
@@ -670,6 +708,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				you["owner"] = o
 			}
 			h.sendTo(c, you)
+			if mutedNow {
+				h.sendTo(c, map[string]any{"type": "muted", "on": true})
+			}
 			if admin {
 				h.sendTo(c, h.accessMsg())
 			}
@@ -724,3 +765,32 @@ func isHangUp(data json.RawMessage) bool {
 	}
 	return json.Unmarshal(data, &m) == nil && m.Bye
 }
+
+// peopleEvery is how often, at most, a change of status, mic, camera, hand or
+// room resends the people list to everyone: changes that come faster are
+// folded into one broadcast, so one busy socket can't flood the office.
+const peopleEvery = 50 * time.Millisecond
+
+// peopleChanged schedules one people broadcast soon, unless one is already
+// on its way (it will carry this change too, since it reads the list when it
+// fires).
+func (h *Hub) peopleChanged() {
+	h.peopleMu.Lock()
+	defer h.peopleMu.Unlock()
+	if h.peoplePending {
+		return
+	}
+	h.peoplePending = true
+	time.AfterFunc(peopleEvery, func() {
+		h.peopleMu.Lock()
+		h.peoplePending = false
+		h.peopleMu.Unlock()
+		h.Broadcast(map[string]any{"type": "people", "people": h.People()})
+	})
+}
+
+const (
+	maxConnsPerAddress = 40 // open sockets from one address (a whole office behind one NAT fits)
+	idleFor            = 70 * time.Second
+	maxRememberedDesks = 2000 // names whose desk we remember; past that, new names still get a free desk
+)

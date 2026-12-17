@@ -115,8 +115,23 @@ func TestMuteDeleteAnnounce(t *testing.T) {
 	if personNamed(h, "ben").Mic {
 		t.Fatal("a muted person turned their mic back on")
 	}
+	// reloading (a new socket from the same place) doesn't undo the mute
+	again := dialHub(t, srv.URL)
+	again.send(map[string]any{"type": "join", "name": "ben-again", "x": 241, "y": 108})
+	if m := again.until("muted"); m["on"] != true {
+		t.Fatalf("after a reload: muted = %v", m)
+	}
+	if p := personNamed(h, "ben-again"); !p.Muted {
+		t.Fatalf("a reload undid the mute: %+v", p)
+	}
 	boss.send(map[string]any{"type": "mod", "action": "unmute", "to": ben.self})
 	ben.match("muted", func(m map[string]any) bool { return m["on"] == false })
+	// once unmuted, coming back starts unmuted
+	third := joinAs(t, srv, "ben-third", "")
+	_ = third
+	if p := personNamed(h, "ben-third"); p.Muted {
+		t.Fatalf("still muted after unmute: %+v", p)
+	}
 
 	boss.send(map[string]any{"type": "mod", "action": "announce", "text": "  standup in 5  "})
 	if a := ben.until("announce"); a["text"] != "standup in 5" || a["name"] != "boss" {

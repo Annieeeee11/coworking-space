@@ -47,6 +47,11 @@ func runMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	} else {
 		logger.Printf("no owner key at %s: read-only (post_chat and message_agent will fail)", *keyFile)
 	}
+	if key != "" && !localHostName(hostOf(*office)) {
+		// someone else's office knows you by the key your reporter uses
+		// there, derived from your owner key and its address
+		key = OfficeKey(key, *office)
+	}
 	s := &mcpServer{Office: strings.TrimRight(*office, "/"), Key: key, Log: logger}
 	logger.Printf("serving MCP on stdio for %s", s.Office)
 	if err := s.Serve(stdin, stdout); err != nil {
@@ -479,4 +484,12 @@ func (s *mcpServer) do(ctx context.Context, method, path string, body, out any) 
 		}
 	}
 	return nil
+}
+
+// hostOf is the host[:port] of an office URL.
+func hostOf(office string) string {
+	if u, err := url.Parse(strings.TrimSpace(office)); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return office
 }

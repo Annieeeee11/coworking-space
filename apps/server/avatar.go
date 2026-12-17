@@ -46,7 +46,9 @@ func (a *AvatarHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b, ok := a.cache[id]
 	if !ok {
 		b = CritterPNG(id)
-		a.cache[id] = b
+		if len(a.cache) < maxCachedAvatars { // any id draws a face: don't keep them all
+			a.cache[id] = b
+		}
 	}
 	a.mu.Unlock()
 	w.Header().Set("Content-Type", "image/png")
@@ -138,3 +140,5 @@ func CritterPNG(id string) []byte {
 	png.Encode(&buf, img)
 	return buf.Bytes()
 }
+
+const maxCachedAvatars = 1000

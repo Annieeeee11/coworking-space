@@ -366,3 +366,46 @@ func TestMayCall(t *testing.T) {
 		t.Error("isHangUp")
 	}
 }
+
+// A flood of state changes from one socket turns into a handful of people
+// broadcasts, and the last state still wins.
+func TestPeopleBroadcastsAreBatched(t *testing.T) {
+	h := NewHub()
+	srv := httptest.NewServer(http.HandlerFunc(h.ServeWS))
+	defer srv.Close()
+	a, b := dialHub(t, srv.URL), dialHub(t, srv.URL)
+	a.send(map[string]any{"type": "join", "name": "ana", "look": "simple"})
+	b.send(map[string]any{"type": "join", "name": "ben", "look": "simple"})
+	b.peopleState(func(s map[string]string) bool { return s["ana"] != "" && s["ben"] != "" })
+
+	for i := 0; i < 200; i++ {
+		st := "busy"
+		if i%2 == 0 {
+			st = "away"
+		}
+		a.send(map[string]any{"type": "status", "status": st})
+	}
+	a.send(map[string]any{"type": "status", "status": "focus"})
+
+	// count the people lists ben gets until ana's last status shows up
+	n, deadline := 0, time.After(3*time.Second)
+	for {
+		select {
+		case m := <-b.in:
+			if m["type"] != "people" {
+				continue
+			}
+			n++
+			for _, x := range m["people"].([]any) {
+				if q := x.(map[string]any); q["name"] == "ana" && q["status"] == "focus" {
+					if n > 25 {
+						t.Errorf("%d people broadcasts for 201 status changes", n)
+					}
+					return
+				}
+			}
+		case <-deadline:
+			t.Fatalf("ana's last status never arrived (%d broadcasts)", n)
+		}
+	}
+}

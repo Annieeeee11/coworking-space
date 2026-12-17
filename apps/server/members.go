@@ -130,8 +130,23 @@ func (h *Hub) Enter(w http.ResponseWriter, r *http.Request) {
 	if byInvite && acct.Login != "" { // signed in: keep them as a member
 		h.addMember(acct.Login, "invite link")
 	}
-	(&Auth{}).setCookie(w, r, passCookie, h.passFor(invite), "/", passMaxAge)
+	// A member gets in by their login, so no pass: removing them then shuts
+	// the door at once. Only guests (and teammates by key) carry a pass.
+	if !h.isMember(acct.Login) {
+		(&Auth{}).setCookie(w, r, passCookie, h.passFor(invite), "/", passMaxAge)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// isMember reports whether login is an admin or on the member list.
+func (h *Hub) isMember(login string) bool {
+	login = strings.ToLower(login)
+	if login == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.Admins[login] || h.members[login]
 }
 
 // clientMayStay re-checks a connected visitor after the rules change.
@@ -242,6 +257,9 @@ func (h *Hub) setAccess(c *client, m *wsMsg) {
 		if store != nil {
 			store.push(func() error { return store.DeleteMember(login) }, "member")
 		}
+		// members carry no pass, so they're out; one who first came in as a
+		// signed-out guest may still hold a guest pass
+		h.sendTo(c, map[string]any{"type": "modNote", "text": "Removed " + login + ". If they ever used the invite link while signed out, press New link too."})
 	default:
 		return
 	}

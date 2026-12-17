@@ -98,10 +98,21 @@ func (h *Hub) moderate(c *client, m *wsMsg) {
 		}
 		switch m.Action {
 		case "kick":
-			h.bans[target.banKey] = time.Now().Add(kickFor)
+			// by account and by address: signing out doesn't get them back
+			// in (people signed in from that network are checked by account)
+			until := time.Now().Add(kickFor)
+			h.bans[target.banKey] = until
+			h.bans[target.ipKey] = until
 			target.joined = false // out of the people list now; anything else they send is ignored
 		case "mute", "unmute":
 			target.person.Muted = m.Action == "mute"
+			for _, k := range []string{target.banKey, target.ipKey} {
+				if target.person.Muted {
+					h.mutes[k] = true // kept for when they reload or come back
+				} else {
+					delete(h.mutes, k)
+				}
+			}
 			if target.person.Muted {
 				target.person.Mic, target.person.Spot = false, false
 			}

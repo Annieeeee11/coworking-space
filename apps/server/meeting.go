@@ -23,7 +23,7 @@ func (h *Hub) raiseHand(c *client, up bool) {
 	changed := was != up
 	h.mu.Unlock()
 	if changed {
-		h.Broadcast(map[string]any{"type": "people", "people": h.People()})
+		h.peopleChanged()
 	}
 }
 

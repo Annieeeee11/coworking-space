@@ -1,10 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // Another website can't make your browser send a prompt or chat: it isn't
@@ -78,5 +82,53 @@ func TestRemoteIPLoopbackNeedsLocalHost(t *testing.T) {
 	ph.ServeHTTP(rr, req)
 	if rr.Code != http.StatusForbidden {
 		t.Errorf("rebinding page messaged the host's agent: %d %s", rr.Code, rr.Body)
+	}
+}
+
+// Memory an anonymous visitor could grow forever now has a ceiling.
+func TestCaps(t *testing.T) {
+	// avatars: any id draws a face, but only so many are kept
+	a := &AvatarHandler{}
+	for i := 0; i < maxCachedAvatars+50; i++ {
+		rr := httptest.NewRecorder()
+		a.ServeHTTP(rr, httptest.NewRequest("GET", fmt.Sprintf("/avatars/x%d", i), nil))
+		if rr.Code != 200 {
+			t.Fatalf("avatar %d: %d", i, rr.Code)
+		}
+	}
+	if len(a.cache) > maxCachedAvatars {
+		t.Errorf("avatar cache = %d", len(a.cache))
+	}
+
+	// desks: new names past the limit still get a free desk, unremembered
+	h := NewHub()
+	c := &client{}
+	for i := 0; i < maxRememberedDesks+50; i++ {
+		if h.assignDesk(c, fmt.Sprintf("name%d", i)) < 0 {
+			t.Fatal("no desk")
+		}
+	}
+	if len(h.deskOf) > maxRememberedDesks {
+		t.Errorf("remembered desks = %d", len(h.deskOf))
+	}
+}
+
+// One address can't open sockets without end.
+func TestConnectionsPerAddress(t *testing.T) {
+	h := NewHub()
+	srv := httptest.NewServer(http.HandlerFunc(h.ServeWS))
+	defer srv.Close()
+	for i := 0; i < maxConnsPerAddress; i++ {
+		dialHub(t, srv.URL) // each gets its hello
+	}
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var m map[string]any
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if err := conn.ReadJSON(&m); err != nil || m["type"] != "error" {
+		t.Fatalf("connection %d got %v (%v)", maxConnsPerAddress+1, m, err)
 	}
 }
