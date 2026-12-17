@@ -465,19 +465,50 @@ export function knockOn(room: string) {
 }
 
 // ---------- engine callbacks ----------
+
+/** Whether two plain values hold the same data: the engine builds new objects on every update. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+/**
+ * `next`, reusing `prev` and its items wherever they hold the same data, so
+ * an update that changed nothing (or one agent of twenty) re-renders nothing
+ * (or that one agent) instead of everything that shows the list.
+ */
+function keep<T extends { id: string }>(prev: T[], next: T[]): T[] {
+  const old = new Map(prev.map((x) => [x.id, x]));
+  let changed = prev.length !== next.length;
+  const out = next.map((x, i) => {
+    const was = old.get(x.id);
+    const kept = was && sameValue(was, x) ? was : x;
+    if (kept !== prev[i]) changed = true;
+    return kept;
+  });
+  return changed ? out : prev;
+}
+
 export const uiBridge = {
   setConnected: (connected: boolean) => set({ connected }),
   setMode: (mode: string, policy: string) => set({ mode, policy }),
-  setRooms: (rooms: Room[]) => set({ rooms }),
+  setRooms: (rooms: Room[]) => set({ rooms: keep(get().rooms, rooms) }),
   setMuted: (muted: boolean) => set({ muted }),
   setMe: (me: Me | null) => {
     const prev = get().me;
+    if (sameValue(prev, me)) return;
     set({ me });
     // keep the room tab label current
     if (me?.room && me.room !== prev?.room) updateTab("room", (t) => ({ ...t, label: roomName(me.room) }));
   },
   setPeople: (people: Person[]) => {
     const before = get().people;
+    people = keep(before, people);
+    if (people === before) return;
     set({ people });
     // someone you can hear started sharing their screen
     for (const p of people) {
@@ -488,10 +519,21 @@ export const uiBridge = {
     // keep DM tab labels in sync with renames
     for (const p of people) updateTab("dm:" + p.id, (t) => (t.label === p.name ? t : { ...t, label: p.name }));
   },
-  setAgents: (agents: Agent[]) => set({ agents }),
-  setVisitors: (visitors: Visitor[]) => set({ visitors }),
-  setOwners: (owners: Owner[]) => set({ owners }),
-  setMyOwner: (myOwner: { id: string; name: string } | null) => set({ myOwner }),
+  setAgents: (agents: Agent[]) => {
+    const next = keep(get().agents, agents);
+    if (next !== get().agents) set({ agents: next });
+  },
+  setVisitors: (visitors: Visitor[]) => {
+    const next = keep(get().visitors, visitors);
+    if (next !== get().visitors) set({ visitors: next });
+  },
+  setOwners: (owners: Owner[]) => {
+    const next = keep(get().owners, owners);
+    if (next !== get().owners) set({ owners: next });
+  },
+  setMyOwner: (myOwner: { id: string; name: string } | null) => {
+    if (!sameValue(get().myOwner, myOwner)) set({ myOwner });
+  },
   setSelected: (selectedId: string | null) => set({ selectedId, prompt: null }),
   needJoin: () => {
     joinWanted = true;

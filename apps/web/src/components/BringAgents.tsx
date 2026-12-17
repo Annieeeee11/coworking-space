@@ -57,7 +57,7 @@ export function BringAgents({ name, open: always = false, defaultOpen = false, c
 
   return (
     // in a dialog: a tinted card; in the Agents pane: plain, no box, with a line under it
-    <div className={clsx(always ? "rounded-2xl border border-accent/35 bg-accent/[0.07] pt-3" : "border-b border-line", className)}>
+    <div className={clsx(!always && "border-b border-line", className)}>
       {!always && (
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-3 py-3 text-left">
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent text-white">
@@ -71,7 +71,7 @@ export function BringAgents({ name, open: always = false, defaultOpen = false, c
         </button>
       )}
       {open && (
-        <ol className={clsx("space-y-3.5 pb-4 text-[12.5px]", always ? "px-3" : "pt-1")}>
+        <ol className={clsx("space-y-3.5 text-[12.5px]", always ? "" : "pt-1 pb-4")}>
           <Step n={1} title="Run your agents with Agent Orchestrator">
             The office reads the agents AO is running on your computer. Nothing to set up here if AO is already running.
           </Step>

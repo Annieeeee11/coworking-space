@@ -33,6 +33,7 @@ const typing = () => {
 
 export function Office() {
   const sideOpen = useOffice((s) => s.sideOpen);
+  const meeting = useOffice((s) => s.meeting); // the meeting view has the dock inside it
   const left = useOffice((s) => s.left);
 
   useEffect(() => {
@@ -115,7 +116,7 @@ export function Office() {
         <MapEditor />
         <VoiceHint />
         <Joystick />
-        <MediaDock />
+        {!meeting && <MediaDock />}
       </main>
       <JoinDialog />
       <AgentsIntro />

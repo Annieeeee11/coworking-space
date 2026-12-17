@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import { useOffice } from "@/lib/store";
 import type { Agent } from "@/lib/types";
@@ -93,7 +93,9 @@ export function AgentsPane() {
   );
 }
 
-function AgentRow({ a, showOwner }: { a: Agent; showOwner: boolean }) {
+// memo: the store keeps unchanged agents as the same objects, so one agent
+// starting a task redraws its own row, not all of them
+const AgentRow = memo(function AgentRow({ a, showOwner }: { a: Agent; showOwner: boolean }) {
   const selected = useOffice((s) => s.selectedId === a.id);
   const game = useOffice((s) => s.game);
   const st = agentState(a.mode);
@@ -115,4 +117,4 @@ function AgentRow({ a, showOwner }: { a: Agent; showOwner: boolean }) {
       </button>
     </li>
   );
-}
+});

@@ -56,6 +56,8 @@ const SEEDS = 3;
 const PAINT_MARGIN = "400px";
 /** How long a released painting waits before its images are freed, in ms, in case the size comes back. */
 const RELEASE_AFTER = 4000;
+/** Fur ready this soon after its surface appears shows without fading in (ms). */
+const INSTANT_MS = 250;
 
 /** Width of the brushed trail as a share of the surface's short side, and its limits in CSS pixels. */
 const BRUSH_WIDTH = [0.2, 8, 24] as const;
@@ -155,6 +157,8 @@ interface Painting {
   dark: string;
   /** How far the painting reaches past the element on every side, in CSS pixels. */
   margin: number;
+  /** Loaded from an earlier visit rather than painted now. */
+  saved?: boolean;
 }
 
 interface SurfaceSpec {
@@ -456,13 +460,10 @@ function paintNap(dpr: number) {
   return { light, dark };
 }
 
-const toUrl = (canvas: HTMLCanvasElement) =>
-  new Promise<string>((resolve, reject) =>
+const toPng = (canvas: HTMLCanvasElement) =>
+  new Promise<Blob>((resolve, reject) =>
     canvas.toBlob(
-      (blob) =>
-        blob
-          ? resolve(URL.createObjectURL(blob))
-          : reject(new Error("Plush: could not encode the fur")),
+      (blob) => (blob ? resolve(blob) : reject(new Error("Plush: could not encode the fur"))),
       "image/png",
     ),
   );
@@ -473,6 +474,66 @@ const decode = (url: string) => {
   image.src = url;
   return image.decode().catch(() => {});
 };
+
+// -------------------------------------------------------------------- saved
+
+/**
+ * Paintings are kept in the browser's Cache Storage between visits, so a
+ * returning visitor's fur shows at once instead of being painted again. Bump
+ * the version when the painting code changes, so old paintings are dropped.
+ */
+const SAVED = "plush-fur-v1";
+/** More saved paintings than this (window sizes add up) and the store starts over. */
+const SAVED_MAX = 400;
+
+let store: Promise<Cache | null> | undefined;
+const savedStore = () =>
+  (store ??= (async () => {
+    try {
+      if (!("caches" in window)) return null; // http on another machine: no Cache Storage
+      for (const name of await caches.keys())
+        if (name.startsWith("plush-fur-") && name !== SAVED) await caches.delete(name);
+      const cache = await caches.open(SAVED);
+      if ((await cache.keys()).length > SAVED_MAX) {
+        await caches.delete(SAVED);
+        return await caches.open(SAVED);
+      }
+      return cache;
+    } catch {
+      return null; // private windows and storage limits: just paint
+    }
+  })());
+
+const savedUrl = (key: string, part: string) => `/__plush/${encodeURIComponent(key)}/${part}`;
+
+/** The saved images for `key`, decoded and ready, or null when there are none. */
+async function loadSaved(key: string, parts: string[]) {
+  const cache = await savedStore();
+  if (!cache) return null;
+  try {
+    const found = await Promise.all(parts.map((part) => cache.match(savedUrl(key, part))));
+    if (found.some((r) => !r)) return null;
+    const blobs = await Promise.all(found.map((r) => r!.blob()));
+    const urls = blobs.map((blob) => URL.createObjectURL(blob));
+    await Promise.all(urls.map(decode));
+    return { urls, meta: found[0]!.headers.get("x-plush") ?? "" };
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps freshly painted images for the next visit. Failures only mean painting again next time. */
+async function save(key: string, parts: string[], blobs: Blob[], meta = "") {
+  const cache = await savedStore();
+  if (!cache) return;
+  try {
+    await Promise.all(
+      parts.map((part, i) =>
+        cache.put(savedUrl(key, part), new Response(blobs[i], { headers: { "content-type": "image/png", "x-plush": meta } })),
+      ),
+    );
+  } catch {}
+}
 
 // ------------------------------------------------------------------- queue
 
@@ -491,17 +552,24 @@ const cache = new Map<string, CacheEntry>();
 const jobs: (() => void)[] = [];
 let draining = false;
 
-const idle = (run: () => void) =>
+const idle = (run: (deadline?: IdleDeadline) => void) =>
   "requestIdleCallback" in window
     ? window.requestIdleCallback(run, { timeout: 120 })
     : setTimeout(run, 16);
 
+/** Time a batch of paintings may take in one go, when the browser gives no deadline (ms). */
+const BATCH_MS = 12;
+
 function drain() {
   if (draining) return;
   draining = true;
-  idle(() => {
+  idle((deadline) => {
     draining = false;
-    jobs.shift()?.();
+    // As many as fit in the idle moment, never fewer than one: one per moment
+    // left a page of controls bare for a second.
+    const end = performance.now() + BATCH_MS;
+    do jobs.shift()?.();
+    while (jobs.length && (deadline && !deadline.didTimeout ? deadline.timeRemaining() > 2 : performance.now() < end));
     if (jobs.length) drain();
   });
 }
@@ -520,20 +588,34 @@ function schedule<T>(work: () => Promise<T>) {
   });
 }
 
+const PARTS = ["mask", "light", "dark"];
+
 function acquire(spec: SurfaceSpec) {
   const key = Object.values(spec).join(":");
   let entry = cache.get(key);
   if (!entry) {
     entry = {
       users: 0,
-      painting: schedule(async () => {
-        const { mask, light, dark, margin } = paintSurface(spec);
-        const urls = await Promise.all([mask, light, dark].map(toUrl));
-        // Decoded before anyone shows them, so swapping paintings never blinks.
-        await Promise.all(urls.map(decode));
-        const [maskUrl = "", lightUrl = "", darkUrl = ""] = urls;
-        return { mask: maskUrl, light: lightUrl, dark: darkUrl, margin };
-      }),
+      painting: loadSaved(key, PARTS).then(
+        (saved) =>
+          (saved && {
+            mask: saved.urls[0]!,
+            light: saved.urls[1]!,
+            dark: saved.urls[2]!,
+            margin: Number(saved.meta) || 0,
+            saved: true,
+          }) ||
+          schedule(async () => {
+            const { mask, light, dark, margin } = paintSurface(spec);
+            const blobs = await Promise.all([mask, light, dark].map(toPng));
+            const urls = blobs.map((blob) => URL.createObjectURL(blob));
+            // Decoded before anyone shows them, so swapping paintings never blinks.
+            await Promise.all(urls.map(decode));
+            void save(key, PARTS, blobs, String(margin));
+            const [maskUrl = "", lightUrl = "", darkUrl = ""] = urls;
+            return { mask: maskUrl, light: lightUrl, dark: darkUrl, margin };
+          }),
+      ),
     };
     cache.set(key, entry);
     // A failed painting is forgotten, so the next surface of that size tries again.
@@ -572,14 +654,19 @@ const napFor = (dpr: number) => {
   if (!nap) {
     naps.set(
       dpr,
-      (nap = schedule(async () => {
-        const { light, dark } = paintNap(dpr);
-        const [lightUrl = "", darkUrl = ""] = await Promise.all(
-          [light, dark].map(toUrl),
-        );
-        await Promise.all([lightUrl, darkUrl].map(decode));
-        return { light: lightUrl, dark: darkUrl };
-      })),
+      (nap = loadSaved(`nap:${dpr}`, ["light", "dark"]).then(
+        (saved) =>
+          (saved && { light: saved.urls[0]!, dark: saved.urls[1]! }) ||
+          schedule(async () => {
+            const { light, dark } = paintNap(dpr);
+            const blobs = await Promise.all([light, dark].map(toPng));
+            const urls = blobs.map((blob) => URL.createObjectURL(blob));
+            await Promise.all(urls.map(decode));
+            void save(`nap:${dpr}`, ["light", "dark"], blobs);
+            const [lightUrl = "", darkUrl = ""] = urls;
+            return { light: lightUrl, dark: darkUrl };
+          }),
+      )),
     );
     // A failed tile is forgotten, so the next surface tries again.
     nap.catch(() => naps.delete(dpr));
@@ -719,7 +806,12 @@ function PlushFur({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let alive = true;
 
+    const mounted = performance.now();
     const apply = (painting: Painting, nap: Nap) => {
+      // Saved from an earlier visit, or ready almost at once: show the fur
+      // straight away, rather than fading over from the smooth stand-in
+      const instant = !held && (!!painting.saved || performance.now() - mounted < INSTANT_MS);
+      if (instant) coat.style.transition = base.style.transition = "none";
       maskWith(coat, painting.mask);
       maskWith(shade, painting.dark, nap.dark);
       maskWith(sheen, painting.light, nap.light);
@@ -730,6 +822,10 @@ function PlushFur({
       const under = shadowRef.current;
       if (under) dressShadow(under, painting);
       shownRef.current = painting;
+      if (instant)
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          coat.style.transition = base.style.transition = ""; // colour changes still fade
+        }));
     };
 
     const paint = () => {

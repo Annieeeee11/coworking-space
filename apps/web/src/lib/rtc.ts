@@ -307,7 +307,12 @@ export async function setScreen(on: boolean) {
       return void toast({ title: "This browser can't share its screen." }, 6000, false);
     }
     try {
-      const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: false });
+      const s = await navigator.mediaDevices.getDisplayMedia({
+        // capped at 1080p: a Retina screen at full size leaves a relayed call so little
+        // bandwidth that the browser keeps the size and drops frames, which feels like lag
+        video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 15, max: 30 } },
+        audio: false,
+      });
       screenTrack = s.getVideoTracks()[0];
     } catch (e) {
       return mediaError(e, "Screen sharing");

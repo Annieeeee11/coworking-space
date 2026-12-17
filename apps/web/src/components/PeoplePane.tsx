@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { memo, useMemo, useState, useSyncExternalStore } from "react";
 
 const noop = () => () => {};
 import { Check, Copy, DoorOpen, Hand, Lock, MapPin, MessageCircle, MicOff, MoreHorizontal, Search, ShieldCheck } from "lucide-react";
@@ -157,7 +157,8 @@ function RoomCard({
   );
 }
 
-function PersonRow({ p, roomLabel }: { p: Person & { self?: boolean }; roomLabel?: string }) {
+// memo: unchanged people stay the same objects, so one person's status redraws one row
+const PersonRow = memo(function PersonRow({ p, roomLabel }: { p: Person & { self?: boolean }; roomLabel?: string }) {
   const palette = usePalette("people");
   const tint = palette ? feltOf(palette) : undefined;
   const game = useOffice((s) => s.game);
@@ -217,7 +218,7 @@ function PersonRow({ p, roomLabel }: { p: Person & { self?: boolean }; roomLabel
       )}
     </li>
   );
-}
+});
 
 function Invite() {
   const palette = usePalette("people");
